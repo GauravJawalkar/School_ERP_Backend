@@ -199,7 +199,7 @@ const loginUser = async (req: Request, res: Response) => {
             secure: false, // TODO: Set to true for the hosted production next js frontend app("https")
             sameSite: "lax",
             // maxAge: 60 * 60 * 24 * 1000 // 1 day
-            maxAge: 2 * 60 * 1000 // 2 minutes testing
+            maxAge: 6 * 60 * 60 * 1000 // 6 hors for the access token expiry
         });
 
         res.cookie("refreshToken", refreshToken, {
