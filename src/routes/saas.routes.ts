@@ -2,6 +2,7 @@ import { Router } from "express";
 import { authenticateUser } from "../middlewares/authenticate.middleware";
 import { checkUserRoles } from "../middlewares/checkRoles.middleware";
 import { checkUserPersmission } from "../middlewares/checkPermission.middleware";
+import { validate } from "../middlewares/validate.middleware";
 import { superAdmin } from "../constants/auth.constants";
 import {
     createPlan,
@@ -18,6 +19,18 @@ import {
     resendAlert,
     issueInvoice
 } from "../controllers/saas.controller";
+import {
+    assignSubscriptionSchema,
+    createPlanSchema,
+    createPriceSchema,
+    instituteStatusParamSchema,
+    issueInvoiceSchema,
+    reconcileInvoiceParamSchema,
+    resendAlertSchema,
+    updatePlanSchema,
+    updatePriceSchema
+} from "../validators/saas.validator";
+import { idParamSchema } from "../validators/common.validator";
 import { getLoggedInUserDetails } from "../services/auth.service";
 import type { Request, Response, NextFunction } from "express";
 
@@ -61,6 +74,7 @@ router.post(
     "/plans",
     checkUserRoles([superAdmin]),
     checkUserPersmission(["saas.subscription.manage"]),
+    validate(createPlanSchema),
     createPlan
 );
 
@@ -68,6 +82,7 @@ router.put(
     "/plans/:id",
     checkUserRoles([superAdmin]),
     checkUserPersmission(["saas.subscription.manage"]),
+    validate(updatePlanSchema),
     updatePlan
 );
 
@@ -75,6 +90,7 @@ router.delete(
     "/plans/:id",
     checkUserRoles([superAdmin]),
     checkUserPersmission(["saas.subscription.manage"]),
+    validate({ params: idParamSchema }),
     deletePlan
 );
 
@@ -82,6 +98,7 @@ router.post(
     "/prices",
     checkUserRoles([superAdmin]),
     checkUserPersmission(["saas.subscription.manage"]),
+    validate(createPriceSchema),
     createPrice
 );
 
@@ -89,6 +106,7 @@ router.put(
     "/prices/:id",
     checkUserRoles([superAdmin]),
     checkUserPersmission(["saas.subscription.manage"]),
+    validate(updatePriceSchema),
     updatePrice
 );
 
@@ -96,6 +114,7 @@ router.post(
     "/subscriptions/assign",
     checkUserRoles([superAdmin]),
     checkUserPersmission(["saas.subscription.manage"]),
+    validate(assignSubscriptionSchema),
     assignSubscription
 );
 
@@ -109,7 +128,6 @@ router.get(
 // --- SAAS BILLING LEDGER ENDPOINTS ---
 router.get(
     "/billing/allTransactions",
-    authenticateUser,
     checkUserRoles([superAdmin]),
     checkUserPersmission(["saas.billing.view"]),
     getAllTransactions
@@ -117,32 +135,32 @@ router.get(
 
 router.patch(
     "/billing/reconcile/:invoiceId",
-    authenticateUser,
     checkUserRoles([superAdmin]),
     checkUserPersmission(["saas.subscription.manage"]),
+    validate(reconcileInvoiceParamSchema),
     reconcileTransaction
 );
 
 router.post(
     "/billing/resendAlert",
-    authenticateUser,
     checkUserRoles([superAdmin]),
     checkUserPersmission(["saas.subscription.manage"]),
+    validate(resendAlertSchema),
     resendAlert
 );
 
 router.post(
     "/billing/issue",
-    authenticateUser,
     checkUserRoles([superAdmin]),
     checkUserPersmission(["saas.subscription.manage"]),
+    validate(issueInvoiceSchema),
     issueInvoice
 );
-
 
 // --- TENANT LEVEL ENDPOINTS (School Admins / Staff check their own status) ---
 router.get(
     "/institute/:instituteId/status",
+    validate(instituteStatusParamSchema),
     checkInstituteStatusAccess,
     getInstituteSubscriptionStatus
 );

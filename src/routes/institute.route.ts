@@ -1,10 +1,40 @@
-import Router from 'express'
-import { allocateTeacherToSubject, createClassSection, updateClassSection, deleteClassSection, createClassSubject, createSchool, createSchoolAdmin, createSchoolClass, updateSchoolClass, deleteSchoolClass, createSubject, getAllSchools, getSchoolDetails, updateSchoolDetails, updateSchoolStatus, updateUserStatus } from '../controllers/institute.controller';
+import Router from 'express';
+import {
+    allocateTeacherToSubject,
+    createClassSection,
+    updateClassSection,
+    deleteClassSection,
+    createClassSubject,
+    createSchool,
+    createSchoolAdmin,
+    createSchoolClass,
+    updateSchoolClass,
+    deleteSchoolClass,
+    createSubject,
+    getAllSchools,
+    getSchoolDetails,
+    updateSchoolDetails,
+    updateSchoolStatus,
+    updateUserStatus
+} from '../controllers/institute.controller';
 import { upload } from '../middlewares/multer.middleware';
 import { authenticateUser } from '../middlewares/authenticate.middleware';
 import { checkUserPersmission } from '../middlewares/checkPermission.middleware';
 import { checkUserRoles } from '../middlewares/checkRoles.middleware';
+import { validate } from '../middlewares/validate.middleware';
 import { schoolAdmin, superAdmin } from '../constants/auth.constants';
+import {
+    createClassSchema,
+    createSchoolAdminSchema,
+    createSectionSchema,
+    createSubjectSchema,
+    schoolSlugParamSchema,
+    updateClassSchema,
+    updateSchoolStatusSchema,
+    updateSectionSchema,
+    updateUserStatusSchema
+} from '../validators/institute.validator';
+import { idParamSchema } from '../validators/common.validator';
 
 const router = Router();
 
@@ -15,7 +45,8 @@ router
         checkUserPersmission(['saas.institute.create']),
         checkUserRoles([superAdmin]),
         upload.fields([{ name: 'instituteLogo', maxCount: 1 }]),
-        createSchool);
+        createSchool
+    );
 
 router
     .route('/createSchoolAdmin')
@@ -23,49 +54,64 @@ router
         authenticateUser,
         checkUserRoles([superAdmin, schoolAdmin]),
         checkUserPersmission(['user.assign_role', 'user.create']),
-        createSchoolAdmin);
+        validate(createSchoolAdminSchema),
+        createSchoolAdmin
+    );
 
 router
     .route('/createClass')
     .post(
         authenticateUser,
         checkUserPersmission(['class.create']),
-        createSchoolClass);
+        validate(createClassSchema),
+        createSchoolClass
+    );
 
 router
     .route('/class/:id')
     .patch(
         authenticateUser,
         checkUserPersmission(['class.update']),
-        updateSchoolClass)
+        validate(updateClassSchema),
+        updateSchoolClass
+    )
     .delete(
         authenticateUser,
         checkUserPersmission(['class.delete']),
-        deleteSchoolClass);
+        validate({ params: idParamSchema }),
+        deleteSchoolClass
+    );
 
 router
     .route('/createSection')
     .post(
         authenticateUser,
         checkUserPersmission(['class.create']),
-        createClassSection);
+        validate(createSectionSchema),
+        createClassSection
+    );
 
 router
     .route('/section/:id')
     .patch(
         authenticateUser,
         checkUserPersmission(['class.update']),
-        updateClassSection)
+        validate(updateSectionSchema),
+        updateClassSection
+    )
     .delete(
         authenticateUser,
         checkUserPersmission(['class.delete']),
-        deleteClassSection);
+        validate({ params: idParamSchema }),
+        deleteClassSection
+    );
 
 router
     .route('/createSubject')
     .post(
         authenticateUser,
         checkUserPersmission(['subject.create']),
+        validate(createSubjectSchema),
         createSubject
     );
 
@@ -91,7 +137,7 @@ router
         authenticateUser,
         checkUserRoles([superAdmin]),
         getAllSchools
-    )
+    );
 
 router
     .route('/updateUserStatus')
@@ -99,25 +145,28 @@ router
         authenticateUser,
         checkUserPersmission(['user.update']),
         checkUserRoles([superAdmin, schoolAdmin]),
+        validate(updateUserStatusSchema),
         updateUserStatus
-    )
+    );
 
 router
     .route('/:slug')
     .get(
         authenticateUser,
         checkUserPersmission(['saas.institute.create', 'institute.view']),
+        validate(schoolSlugParamSchema),
         getSchoolDetails
-    )
+    );
 
 router
     .route('/update/:slug')
     .patch(
         authenticateUser,
         checkUserPersmission(['saas.subscription.manage', 'institute.update']),
+        validate(schoolSlugParamSchema),
         upload.fields([{ name: 'instituteLogo', maxCount: 1 }]),
         updateSchoolDetails
-    )
+    );
 
 router
     .route('/:slug/status')
@@ -125,7 +174,8 @@ router
         authenticateUser,
         checkUserRoles([superAdmin]),
         checkUserPersmission(['saas.subscription.manage', 'institute.update']),
+        validate(updateSchoolStatusSchema),
         updateSchoolStatus
-    )
+    );
 
-export default router
+export default router;

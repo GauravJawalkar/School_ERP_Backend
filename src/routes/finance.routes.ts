@@ -2,7 +2,25 @@ import { Router } from "express";
 import { authenticateUser } from "../middlewares/authenticate.middleware";
 import { checkUserRoles } from "../middlewares/checkRoles.middleware";
 import { checkUserPersmission } from "../middlewares/checkPermission.middleware";
-import { assignFees, createFeeHead, createFeeStructure, createFeeInstallment, generateInvoice, getFeeHeads, updateFeeStructure, deleteFeeStructure } from "../controllers/finance.controller";
+import { validate } from "../middlewares/validate.middleware";
+import {
+    assignFees,
+    createFeeHead,
+    createFeeStructure,
+    createFeeInstallment,
+    generateInvoice,
+    getFeeHeads,
+    updateFeeStructure,
+    deleteFeeStructure
+} from "../controllers/finance.controller";
+import {
+    assignFeesSchema,
+    createFeeHeadSchema,
+    createFeeStructureSchema,
+    deleteFeeStructureSchema,
+    updateFeeStructureSchema
+} from "../validators/finance.validator";
+import { optionalInstituteQuerySchema } from "../validators/admin.validator";
 
 const router = Router();
 
@@ -12,7 +30,9 @@ router
         authenticateUser,
         checkUserRoles(['SCHOOL_ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT']),
         checkUserPersmission(['fees.create']),
-        createFeeHead);
+        validate(createFeeHeadSchema),
+        createFeeHead
+    );
 
 router
     .route('/feeHeads')
@@ -20,6 +40,7 @@ router
         authenticateUser,
         checkUserRoles(['SCHOOL_ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT']),
         checkUserPersmission(['fees.view']),
+        validate(optionalInstituteQuerySchema),
         getFeeHeads
     );
 
@@ -29,7 +50,9 @@ router
         authenticateUser,
         checkUserRoles(['SCHOOL_ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT']),
         checkUserPersmission(['fees.create']),
-        createFeeStructure);
+        validate(createFeeStructureSchema),
+        createFeeStructure
+    );
 
 router
     .route('/feeStructure/:id')
@@ -37,12 +60,14 @@ router
         authenticateUser,
         checkUserRoles(['SCHOOL_ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT']),
         checkUserPersmission(['fees.update']),
+        validate(updateFeeStructureSchema),
         updateFeeStructure
     )
     .delete(
         authenticateUser,
         checkUserRoles(['SCHOOL_ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT']),
         checkUserPersmission(['fees.update']),
+        validate(deleteFeeStructureSchema),
         deleteFeeStructure
     );
 
@@ -52,7 +77,9 @@ router
         authenticateUser,
         checkUserRoles(['SCHOOL_ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT']),
         checkUserPersmission(['fees.create']),
-        assignFees);
+        validate(assignFeesSchema),
+        assignFees
+    );
 
 router
     .route('/createFeeInstallment')
@@ -61,8 +88,7 @@ router
         checkUserRoles(['SCHOOL_ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT']),
         checkUserPersmission(['fees.create']),
         createFeeInstallment
-    )
-
+    );
 
 router
     .route('/generateInvoice')
@@ -71,5 +97,6 @@ router
         checkUserRoles(['SCHOOL_ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT']),
         checkUserPersmission(['fees.create']),
         generateInvoice
-    )
+    );
+
 export default router;

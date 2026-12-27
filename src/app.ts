@@ -1,46 +1,93 @@
-import express from "express"
+import express from "express";
 import cookieParser from "cookie-parser";
-import cors from 'cors'
+import cors from "cors";
+import helmet from "helmet";
+import rateLimit from "express-rate-limit";
+import { sql } from "drizzle-orm";
+import { db } from "./db";
 import { startSubscriptionExpiryJob } from "./jobs/subscriptionExpiry.job";
+import { errorHandler, notFoundHandler } from "./middlewares/error.middleware";
 
 const app = express();
 const PORT = process.env.PORT || 8000;
-const allowedOrigins = ['http://localhost:3000'];
 
-app.listen(PORT, () => { 
-    console.log(`🚀 Server running on http://localhost:${PORT}`);
-    startSubscriptionExpiryJob();
-})
+const envOrigins = process.env.ALLOWED_ORIGINS
+    ?.split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+const allowedOrigins = envOrigins && envOrigins.length > 0
+    ? envOrigins
+    : ["http://localhost:3000"];
 
-// Middlewares
-app.use(express.json());
+// Security & Core Middlewares
+app.use(helmet());
+app.use(
+    cors({
+        origin: allowedOrigins,
+        credentials: true,
+        optionsSuccessStatus: 200
+    })
+);
+app.use(express.json({ limit: "2mb" }));
 app.use(cookieParser());
-app.use(cors({
-    origin: allowedOrigins,
-    credentials: true,
-    optionsSuccessStatus: 200
-}));
 
-// Specific controllers imports
-import userRouter from './routes/auth.route';
-import schoolRouter from './routes/institute.route'
-import adminRouter from './routes/admin.routes'
-import enrollRouter from './routes/addmission.routes'
-import financeRouter from './routes/finance.routes'
-import studentRouter from './routes/student.routes'
-import permissionRouter from './routes/permission.routes'
-import rolesRouter from './routes/roles.routes'
-import teacherRouter from './routes/teacher.routes'
-import saasRouter from './routes/saas.routes'
+// Rate limit auth/OTP endpoints against brute force
+const authRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+        success: false,
+        status: 429,
+        message: "Too many authentication requests. Please try again shortly."
+    }
+});
+
+// Health Check Endpoint
+app.get("/health", async (_req, res) => {
+    try {
+        await db.execute(sql`SELECT 1`);
+        return res.status(200).json({ status: "ok", db: "connected" });
+    } catch {
+        return res.status(503).json({ status: "error", db: "disconnected" });
+    }
+});
+
+// Route Imports
+import userRouter from "./routes/auth.route";
+import schoolRouter from "./routes/institute.route";
+import adminRouter from "./routes/admin.routes";
+import enrollRouter from "./routes/addmission.routes";
+import financeRouter from "./routes/finance.routes";
+import studentRouter from "./routes/student.routes";
+import permissionRouter from "./routes/permission.routes";
+import rolesRouter from "./routes/roles.routes";
+import teacherRouter from "./routes/teacher.routes";
+import saasRouter from "./routes/saas.routes";
 
 // Routes
-app.use('/api/v1/auth', userRouter);
-app.use('/api/v1/institute', schoolRouter);
-app.use('/api/v1/admin', adminRouter);
-app.use('/api/v1/addmission', enrollRouter);
-app.use('/api/v1/finance', financeRouter);
-app.use('/api/v1/student', studentRouter);
-app.use('/api/v1/permission', permissionRouter)
-app.use('/api/v1/roles', rolesRouter)
-app.use('/api/v1/teacher', teacherRouter)
-app.use('/api/v1/saas', saasRouter)
+app.use("/api/v1/auth/login", authRateLimiter);
+app.use("/api/v1/auth/forgotPassword", authRateLimiter);
+app.use("/api/v1/auth/resetPassword", authRateLimiter);
+app.use("/api/v1/auth/signup", authRateLimiter);
+app.use("/api/v1/auth", userRouter);
+app.use("/api/v1/institute", schoolRouter);
+app.use("/api/v1/admin", adminRouter);
+app.use("/api/v1/addmission", enrollRouter);
+app.use("/api/v1/admissions", enrollRouter); // Clean alias alongside legacy typo path
+app.use("/api/v1/finance", financeRouter);
+app.use("/api/v1/student", studentRouter);
+app.use("/api/v1/permission", permissionRouter);
+app.use("/api/v1/roles", rolesRouter);
+app.use("/api/v1/teacher", teacherRouter);
+app.use("/api/v1/saas", saasRouter);
+
+// 404 & Global Error Handler
+app.use(notFoundHandler);
+app.use(errorHandler);
+
+app.listen(PORT, () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+    startSubscriptionExpiryJob();
+});

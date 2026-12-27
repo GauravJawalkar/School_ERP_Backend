@@ -194,18 +194,19 @@ const loginUser = async (req: Request, res: Response) => {
         const accessToken = generateAccessToken(payload);
         const refreshToken = generateRefreshToken(payload);
 
+        const isProd = process.env.NODE_ENV === "production";
+
         res.cookie("accessToken", accessToken, {
             httpOnly: true,
-            secure: false, // TODO: Set to true for the hosted production next js frontend app("https")
-            sameSite: "lax",
-            // maxAge: 60 * 60 * 24 * 1000 // 1 day
-            maxAge: 6 * 60 * 60 * 1000 // 6 hors for the access token expiry
+            secure: isProd,
+            sameSite: isProd ? "none" : "lax",
+            maxAge: 6 * 60 * 60 * 1000 // 6 hours for the access token expiry
         });
 
         res.cookie("refreshToken", refreshToken, {
             httpOnly: true,
-            secure: false, // TODO: Set to true for the hosted production next js frontend app("https")
-            sameSite: "lax",
+            secure: isProd,
+            sameSite: isProd ? "none" : "lax",
             maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
         });
 
@@ -401,12 +402,13 @@ const refreshToken = async (req: Request, res: Response) => {
 
         res.setHeader("Authorization", `Bearer ${newAccessToken}`);
 
+        const isProd = process.env.NODE_ENV === "production";
+
         res.cookie("accessToken", newAccessToken, {
             httpOnly: true,
-            secure: false, // TODO: Set to true for the hosted production next js frontend app("https")
-            sameSite: "lax",
-            // maxAge: 60 * 60 * 24 * 1000 // 1 day
-            maxAge: 2 * 60 * 1000 // 2 minutes testing
+            secure: isProd,
+            sameSite: isProd ? "none" : "lax",
+            maxAge: 6 * 60 * 60 * 1000 // 6 hours
         });
 
         // Attach user to request object

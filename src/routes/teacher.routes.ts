@@ -2,12 +2,18 @@ import { Router } from "express";
 import { authenticateUser } from "../middlewares/authenticate.middleware";
 import { checkUserPersmission } from "../middlewares/checkPermission.middleware";
 import { checkSubscriptionLimits } from "../middlewares/checkSubscriptionLimits.middleware";
+import { validate } from "../middlewares/validate.middleware";
 import {
     getTeachers,
     createTeacher,
     updateTeacher,
     toggleTeacherStatus
 } from "../controllers/teacher.controller";
+import {
+    createTeacherSchema,
+    toggleTeacherStatusSchema,
+    updateTeacherSchema
+} from "../validators/teacher.validator";
 
 const router = Router();
 
@@ -22,6 +28,7 @@ router
         authenticateUser,
         checkSubscriptionLimits({ limitType: 'staff', module: 'teacher' }),
         checkUserPersmission(["teacher.create"]),
+        validate(createTeacherSchema),
         createTeacher
     );
 
@@ -39,6 +46,7 @@ router
         authenticateUser,
         checkSubscriptionLimits({ limitType: 'staff', module: 'teacher' }),
         checkUserPersmission(["teacher.create"]),
+        validate(createTeacherSchema),
         createTeacher
     );
 
@@ -47,6 +55,7 @@ router
     .put(
         authenticateUser,
         checkUserPersmission(["teacher.update"]),
+        validate(updateTeacherSchema),
         updateTeacher
     );
 
@@ -55,6 +64,7 @@ router
     .patch(
         authenticateUser,
         checkUserPersmission(["teacher.update"]),
+        validate(toggleTeacherStatusSchema),
         toggleTeacherStatus
     );
 
@@ -63,11 +73,13 @@ router
     .put(
         authenticateUser,
         checkUserPersmission(["teacher.update"]),
+        validate(updateTeacherSchema),
         updateTeacher
     )
     .patch(
         authenticateUser,
         checkUserPersmission(["teacher.update"]),
+        validate(toggleTeacherStatusSchema),
         toggleTeacherStatus
     );
 

@@ -891,6 +891,14 @@ const updateUserStatus = async (req: Request, res: Response) => {
             return res.status(404).json({ message: "User not found", status: 404 })
         }
 
+        const { instituteId: loggedInInstId, isSuperAdmin } = await getLoggedInUserDetails(req);
+        if (!isSuperAdmin && existingUser.instituteId !== loggedInInstId) {
+            return res.status(403).json({
+                message: "Access denied. You cannot update users from another institute.",
+                status: 403
+            });
+        }
+
         const [updatedUser] = await db.update(usersTable)
             .set({ isActive })
             .where(eq(usersTable.id, userId))
@@ -1212,35 +1220,44 @@ const updateClassSection = async (req: Request, res: Response) => {
         }
 
         const classId = existingSection.classId;
+        const { instituteId: loggedInInstId, isSuperAdmin } = await getLoggedInUserDetails(req);
 
-        // Verify total capacity constraints if capacity is updated
-        if (capacity !== undefined && classId) {
-            const [targetClass] = await db
+        // Fetch parent class to enforce tenant isolation and capacity constraints
+        const [targetClass] = classId
+            ? await db
                 .select()
                 .from(classesTable)
                 .where(eq(classesTable.id, classId))
-                .limit(1);
+                .limit(1)
+            : [];
 
-            if (targetClass && targetClass.capacity) {
-                const [sumResult] = await db
-                    .select({
-                        total: sql<number>`COALESCE(SUM(${sectionsTable.capacity}), 0)`
-                    })
-                    .from(sectionsTable)
-                    .where(
-                        and(
-                            eq(sectionsTable.classId, classId),
-                            ne(sectionsTable.id, sectionId)
-                        )
-                    );
-                const currentTotalSectionCapacity = Number(sumResult?.total || 0);
+        if (!isSuperAdmin && targetClass && targetClass.instituteId !== loggedInInstId) {
+            return res.status(403).json({
+                message: "Access denied. You cannot modify sections from another institute.",
+                status: 403
+            });
+        }
 
-                if ((currentTotalSectionCapacity + Number(capacity || 0)) > targetClass.capacity) {
-                    return res.status(400).json({
-                        message: `Total section capacity (${currentTotalSectionCapacity + Number(capacity || 0)}) will exceed the class capacity limit of ${targetClass.capacity} seats.`,
-                        status: 400
-                    });
-                }
+        // Verify total capacity constraints if capacity is updated
+        if (capacity !== undefined && classId && targetClass && targetClass.capacity) {
+            const [sumResult] = await db
+                .select({
+                    total: sql<number>`COALESCE(SUM(${sectionsTable.capacity}), 0)`
+                })
+                .from(sectionsTable)
+                .where(
+                    and(
+                        eq(sectionsTable.classId, classId),
+                        ne(sectionsTable.id, sectionId)
+                    )
+                );
+            const currentTotalSectionCapacity = Number(sumResult?.total || 0);
+
+            if ((currentTotalSectionCapacity + Number(capacity || 0)) > targetClass.capacity) {
+                return res.status(400).json({
+                    message: `Total section capacity (${currentTotalSectionCapacity + Number(capacity || 0)}) will exceed the class capacity limit of ${targetClass.capacity} seats.`,
+                    status: 400
+                });
             }
         }
 
@@ -1279,6 +1296,21 @@ const deleteClassSection = async (req: Request, res: Response) => {
 
         if (!existingSection) {
             return res.status(404).json({ message: 'Section not found', status: 404 });
+        }
+
+        const { instituteId: loggedInInstId, isSuperAdmin } = await getLoggedInUserDetails(req);
+        if (!isSuperAdmin && existingSection.classId) {
+            const [parentClass] = await db
+                .select({ instituteId: classesTable.instituteId })
+                .from(classesTable)
+                .where(eq(classesTable.id, existingSection.classId))
+                .limit(1);
+            if (parentClass && parentClass.instituteId !== loggedInInstId) {
+                return res.status(403).json({
+                    message: "Access denied. You cannot delete sections from another institute.",
+                    status: 403
+                });
+            }
         }
 
         await db.delete(sectionsTable).where(eq(sectionsTable.id, sectionId));

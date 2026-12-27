@@ -1,7 +1,19 @@
 import { Router } from "express";
-import { getRolesList, createRole, updateRolePermissions, getPermissionsList, deleteRole } from "../controllers/role.controller";
+import {
+    getRolesList,
+    createRole,
+    updateRolePermissions,
+    getPermissionsList,
+    deleteRole
+} from "../controllers/role.controller";
 import { authenticateUser } from "../middlewares/authenticate.middleware";
 import { checkUserPersmission } from "../middlewares/checkPermission.middleware";
+import { validate } from "../middlewares/validate.middleware";
+import {
+    createRoleSchema,
+    deleteRoleSchema,
+    updateRolePermissionsSchema
+} from "../validators/roles.validator";
 
 const router = Router();
 
@@ -26,6 +38,7 @@ router
     .post(
         authenticateUser,
         checkUserPersmission(['role.create']),
+        validate(createRoleSchema),
         createRole
     );
 
@@ -34,6 +47,7 @@ router
     .put(
         authenticateUser,
         checkUserPersmission(['role.update']),
+        validate(updateRolePermissionsSchema),
         updateRolePermissions
     );
 
@@ -42,6 +56,7 @@ router
     .delete(
         authenticateUser,
         checkUserPersmission(['role.delete']),
+        validate(deleteRoleSchema),
         deleteRole
     );
 
