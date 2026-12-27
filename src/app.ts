@@ -70,6 +70,10 @@ import attendanceRouter from "./routes/attendance.routes";
 import examsRouter from "./routes/exams.routes";
 import marksRouter from "./routes/marks.routes";
 import reportCardsRouter from "./routes/reportCards.routes";
+import payrollRouter from "./routes/payroll.routes";
+import noticesRouter from "./routes/notices.routes";
+import homeworkRouter from "./routes/homework.routes";
+import certificatesRouter from "./routes/certificates.routes";
 
 // Routes
 app.use("/api/v1/auth/login", authRateLimiter);
@@ -92,6 +96,10 @@ app.use("/api/v1/attendance", attendanceRouter);
 app.use("/api/v1/exams", examsRouter);
 app.use("/api/v1/marks", marksRouter);
 app.use("/api/v1/report-cards", reportCardsRouter);
+app.use("/api/v1/payroll", payrollRouter);
+app.use("/api/v1/notices", noticesRouter);
+app.use("/api/v1/homework", homeworkRouter);
+app.use("/api/v1/certificates", certificatesRouter);
 
 // 404 & Global Error Handler
 app.use(notFoundHandler);

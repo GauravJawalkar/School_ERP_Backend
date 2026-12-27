@@ -71,6 +71,13 @@
       "when": 1798401032393,
       "tag": "0009_glorious_whiplash",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798402859084,
+      "tag": "0010_gigantic_excalibur",
+      "breakpoints": true
     }
   ]
 }

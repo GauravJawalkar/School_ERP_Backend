@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { forgotPassword, loginUser, refreshToken, resetPassword, signupUser, updateProfile } from "../controllers/auth.controller";
-import { upload } from "../middlewares/multer.middleware";
+import { uploadImage } from "../middlewares/multer.middleware";
 import { authenticateUser } from "../middlewares/authenticate.middleware";
 import { checkUserPersmission } from "../middlewares/checkPermission.middleware";
 import { checkUserRoles } from "../middlewares/checkRoles.middleware";
@@ -13,7 +13,7 @@ const router = Router();
 router.route('/signup').post(
     authenticateUser,
     checkUserRoles([superAdmin]),
-    upload.fields([
+    uploadImage.fields([
         {
             name: 'profileImage',
             maxCount: 1

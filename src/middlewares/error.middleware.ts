@@ -43,6 +43,20 @@ export const errorHandler = (
 
     // 4. Multer upload errors
     if (err?.name === "MulterError") {
+        if (err.code === "LIMIT_FILE_SIZE") {
+            return res.status(413).json({
+                success: false,
+                status: 413,
+                message: "File is too large. Please upload a smaller file."
+            });
+        }
+        if (err.code === "LIMIT_FILE_COUNT") {
+            return res.status(400).json({
+                success: false,
+                status: 400,
+                message: "Too many files uploaded."
+            });
+        }
         return res.status(400).json({
             success: false,
             status: 400,

@@ -28,7 +28,7 @@ import {
 } from '../validators/academics.validator';
 import { checkSubscriptionLimits } from '../middlewares/checkSubscriptionLimits.middleware';
 import { asyncHandler } from '../utils/asyncHandler';
-import { upload } from '../middlewares/multer.middleware';
+import { uploadImage } from '../middlewares/multer.middleware';
 import { authenticateUser } from '../middlewares/authenticate.middleware';
 import { checkUserPersmission } from '../middlewares/checkPermission.middleware';
 import { checkUserRoles } from '../middlewares/checkRoles.middleware';
@@ -54,7 +54,7 @@ router
         authenticateUser,
         checkUserPersmission(['saas.institute.create']),
         checkUserRoles([superAdmin]),
-        upload.fields([{ name: 'instituteLogo', maxCount: 1 }]),
+        uploadImage.fields([{ name: 'instituteLogo', maxCount: 1 }]),
         createSchool
     );
 
@@ -185,7 +185,7 @@ router
         authenticateUser,
         checkUserPersmission(['saas.subscription.manage', 'institute.update']),
         validate(schoolSlugParamSchema),
-        upload.fields([{ name: 'instituteLogo', maxCount: 1 }]),
+        uploadImage.fields([{ name: 'instituteLogo', maxCount: 1 }]),
         updateSchoolDetails
     );
 
