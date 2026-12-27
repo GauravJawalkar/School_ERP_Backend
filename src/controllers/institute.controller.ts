@@ -1,7 +1,7 @@
 import type { Request, Response } from "express"
 import { db } from "../db";
-import { academicYearsTable, classesTable, classSubjectsTable, feeStructuresTable, feeHeadsTable, instituteProfileTable, rolesTable, sectionsTable, staffTable, studentsTable, subjectAllocationsTable, subjectsTable, teacherProfileTable, userRoleTable, usersTable, subscriptionPlansTable, subscriptionPricesTable, instituteSubscriptionsTable } from "../models";
-import { and, countDistinct, eq, ne, or, sql } from "drizzle-orm";
+import { academicYearsTable, classesTable, classSubjectsTable, feeStructuresTable, feeHeadsTable, instituteProfileTable, rolesTable, sectionsTable, staffTable, studentsTable, subjectAllocationsTable, subjectsTable, teacherProfileTable, userRoleTable, usersTable, subscriptionPlansTable, subscriptionPricesTable, instituteSubscriptionsTable, subscriptionPaymentsTable } from "../models";
+import { and, countDistinct, desc, eq, ne, or, sql } from "drizzle-orm";
 import { uploadImageToCloudinary } from "../helpers/uploadToCloudinary";
 import bcrypt from "bcrypt";
 import type { TokenUser } from "../interface";
@@ -615,10 +615,17 @@ const getAllSchools = async (req: Request, res: Response) => {
                 totalStaff: countDistinct(staffTable.id),
                 // Subscription details
                 planName: subscriptionPlansTable.name,
+                planSlug: subscriptionPlansTable.slug,
                 planPrice: subscriptionPricesTable.amount,
+                planCurrency: subscriptionPricesTable.currency,
+                maxStudents: subscriptionPlansTable.maxStudents,
+                maxStaff: subscriptionPlansTable.maxStaff,
                 billingCycle: subscriptionPricesTable.billingPeriod,
                 subscriptionStatus: instituteSubscriptionsTable.status,
+                subscriptionStartDate: instituteSubscriptionsTable.startDate,
                 renewalDate: instituteSubscriptionsTable.endDate,
+                trialEndDate: instituteSubscriptionsTable.trialEndDate,
+                cancelAtPeriodEnd: instituteSubscriptionsTable.cancelAtPeriodEnd,
             })
             .from(instituteProfileTable)
             .leftJoin(studentsTable, eq(studentsTable.instituteId, instituteProfileTable.id))
@@ -804,9 +811,58 @@ const getSchoolDetails = async (req: Request, res: Response) => {
             })
         }
 
+        const instituteId = schoolDetails[0]!.id;
+
+        const [latestSubscription] = await db
+            .select({
+                id: instituteSubscriptionsTable.id,
+                planId: instituteSubscriptionsTable.planId,
+                planName: subscriptionPlansTable.name,
+                planSlug: subscriptionPlansTable.slug,
+                maxStudents: subscriptionPlansTable.maxStudents,
+                maxStaff: subscriptionPlansTable.maxStaff,
+                amount: subscriptionPricesTable.amount,
+                currency: subscriptionPricesTable.currency,
+                billingCycle: subscriptionPricesTable.billingPeriod,
+                status: instituteSubscriptionsTable.status,
+                startDate: instituteSubscriptionsTable.startDate,
+                endDate: instituteSubscriptionsTable.endDate,
+                trialEndDate: instituteSubscriptionsTable.trialEndDate,
+                cancelAtPeriodEnd: instituteSubscriptionsTable.cancelAtPeriodEnd,
+            })
+            .from(instituteSubscriptionsTable)
+            .leftJoin(subscriptionPlansTable, eq(instituteSubscriptionsTable.planId, subscriptionPlansTable.id))
+            .leftJoin(subscriptionPricesTable, eq(instituteSubscriptionsTable.priceId, subscriptionPricesTable.id))
+            .where(eq(instituteSubscriptionsTable.instituteId, instituteId))
+            .orderBy(desc(instituteSubscriptionsTable.id))
+            .limit(1);
+
+        const subscriptionPayments = await db
+            .select({
+                id: subscriptionPaymentsTable.id,
+                amount: subscriptionPaymentsTable.amount,
+                currency: subscriptionPaymentsTable.currency,
+                paymentGateway: subscriptionPaymentsTable.paymentGateway,
+                gatewayTransactionId: subscriptionPaymentsTable.gatewayTransactionId,
+                invoiceNumber: subscriptionPaymentsTable.invoiceNumber,
+                status: subscriptionPaymentsTable.status,
+                invoiceUrl: subscriptionPaymentsTable.invoiceUrl,
+                paidAt: subscriptionPaymentsTable.paidAt,
+                dueDate: subscriptionPaymentsTable.dueDate,
+                createdAt: subscriptionPaymentsTable.createdAt,
+            })
+            .from(subscriptionPaymentsTable)
+            .where(eq(subscriptionPaymentsTable.instituteId, instituteId))
+            .orderBy(desc(subscriptionPaymentsTable.createdAt))
+            .limit(10);
+
         return res.status(200).json({
             message: "Fetched School Details Successfully",
-            data: schoolDetails[0],
+            data: {
+                ...schoolDetails[0],
+                subscription: latestSubscription || null,
+                subscriptionPayments,
+            },
             status: 200
         });
 
