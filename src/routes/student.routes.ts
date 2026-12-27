@@ -1,86 +1,134 @@
 import { Router } from "express";
 import { authenticateUser } from "../middlewares/authenticate.middleware";
+import { checkUserPersmission } from "../middlewares/checkPermission.middleware";
+import { checkSubscriptionLimits } from "../middlewares/checkSubscriptionLimits.middleware";
+import { validate } from "../middlewares/validate.middleware";
+import { asyncHandler } from "../utils/asyncHandler";
 import {
     autoPromoteStudent,
+    bulkImportStudents,
+    bulkPromoteStudents,
+    createStudent,
+    exportStudentsCsv,
     getStudentProfile,
     getStudentsByClassOrSection,
     getStuentsForSchool,
     transferStudent,
-    updateStudent
+    updateStudent,
+    updateStudentStatus
 } from "../controllers/student.controller";
-import { checkUserPersmission } from "../middlewares/checkPermission.middleware";
-import { validate } from "../middlewares/validate.middleware";
 import {
+    bulkImportStudentsSchema,
+    bulkPromoteSchema,
+    createStudentSchema,
+    listStudentsQuerySchema,
     promoteStudentSchema,
     studentProfileParamSchema,
     studentsByClassParamSchema,
     studentsBySectionParamSchema,
     transferStudentSchema,
-    updateStudentSchema
+    updateStudentSchema,
+    updateStudentStatusSchema
 } from "../validators/student.validator";
 
 const router = Router();
 
+router.use(authenticateUser);
+
+// Static routes MUST come before /:studentId/* param routes
 router
-    .route('/:studentId/getProfile')
+    .route("/export")
     .get(
-        authenticateUser,
-        checkUserPersmission(['student.view']),
-        validate(studentProfileParamSchema),
-        getStudentProfile
+        checkUserPersmission(["student.export"]),
+        validate(listStudentsQuerySchema),
+        asyncHandler(exportStudentsCsv)
     );
 
 router
-    .route('/')
-    .get(
-        authenticateUser,
-        checkUserPersmission(['student.view']),
-        getStuentsForSchool
+    .route("/bulk-import")
+    .post(
+        checkSubscriptionLimits({ limitType: "student", module: "student" }),
+        checkUserPersmission(["student.bulk_import"]),
+        validate(bulkImportStudentsSchema),
+        asyncHandler(bulkImportStudents)
     );
 
 router
-    .route('/class/:classId')
+    .route("/bulk-promote")
+    .post(
+        checkUserPersmission(["student.promote"]),
+        validate(bulkPromoteSchema),
+        asyncHandler(bulkPromoteStudents)
+    );
+
+router
+    .route("/")
     .get(
-        authenticateUser,
-        checkUserPersmission(['student.view']),
+        checkUserPersmission(["student.view"]),
+        validate(listStudentsQuerySchema),
+        asyncHandler(getStuentsForSchool)
+    )
+    .post(
+        checkSubscriptionLimits({ limitType: "student", module: "student" }),
+        checkUserPersmission(["student.create"]),
+        validate(createStudentSchema),
+        asyncHandler(createStudent)
+    );
+
+router
+    .route("/class/:classId")
+    .get(
+        checkUserPersmission(["student.view"]),
         validate(studentsByClassParamSchema),
-        getStudentsByClassOrSection
+        asyncHandler(getStudentsByClassOrSection)
     );
 
 router
-    .route('/section/:sectionId')
+    .route("/section/:sectionId")
     .get(
-        authenticateUser,
-        checkUserPersmission(['student.view']),
+        checkUserPersmission(["student.view"]),
         validate(studentsBySectionParamSchema),
-        getStudentsByClassOrSection
+        asyncHandler(getStudentsByClassOrSection)
     );
 
 router
-    .route('/:studentId/transfer')
+    .route("/:studentId/getProfile")
+    .get(
+        checkUserPersmission(["student.view"]),
+        validate(studentProfileParamSchema),
+        asyncHandler(getStudentProfile)
+    );
+
+router
+    .route("/:studentId/transfer")
     .post(
-        authenticateUser,
-        checkUserPersmission(['student.update']),
+        checkUserPersmission(["student.update"]),
         validate(transferStudentSchema),
-        transferStudent
+        asyncHandler(transferStudent)
     );
 
 router
-    .route('/:studentId/update')
+    .route("/:studentId/update")
     .put(
-        authenticateUser,
-        checkUserPersmission(['student.update']),
+        checkUserPersmission(["student.update"]),
         validate(updateStudentSchema),
-        updateStudent
+        asyncHandler(updateStudent)
     );
 
 router
-    .route('/:studentId/promote')
+    .route("/:studentId/status")
+    .patch(
+        checkUserPersmission(["student.update"]),
+        validate(updateStudentStatusSchema),
+        asyncHandler(updateStudentStatus)
+    );
+
+router
+    .route("/:studentId/promote")
     .post(
-        authenticateUser,
-        checkUserPersmission(['student.update']),
+        checkUserPersmission(["student.promote"]),
         validate(promoteStudentSchema),
-        autoPromoteStudent
+        asyncHandler(autoPromoteStudent)
     );
 
 export default router;

@@ -1,135 +1,155 @@
 import { db } from "../db";
 import type { PromoteStudentParams } from "../interface";
 import { studentsTable, studentEnrollmentTable, sectionsTable, classesTable } from "../models";
-import { eq, and, } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
+import { ApiError } from "../utils/ApiError";
 
-export type PromotionType = 'PROMOTED' | 'DETAINED' | 'REPEATED';
+export type PromotionType = "PROMOTED" | "DETAINED" | "REPEATED";
 
-//  CORE FUNCTION: Promotes a single student This is used by all other promotion functions
+interface ExtendedPromoteParams extends PromoteStudentParams {
+    instituteId?: number;
+    isSuperAdmin?: boolean;
+}
 
 export const promoteSingleStudent = async ({
     studentId,
     targetAcademicYearId,
     targetClassId,
     targetSectionId,
-    promotionType = 'PROMOTED'
-}: PromoteStudentParams) => {
-
-    try {
-        // 1. GET STUDENT'S CURRENT STATE
-        const [student] = await db
+    promotionType = "PROMOTED",
+    instituteId,
+    isSuperAdmin = false
+}: ExtendedPromoteParams) => {
+    return await db.transaction(async (tx) => {
+        // 1. Get student's current state
+        const [student] = await tx
             .select()
             .from(studentsTable)
             .where(eq(studentsTable.id, studentId))
             .limit(1);
 
         if (!student) {
-            throw new Error(`Student ${studentId} not found`);
+            throw new ApiError(404, `Student ${studentId} not found`);
         }
 
-        if (student.status !== 'ACTIVE') {
-            throw new Error(`Student ${studentId} is not active (status: ${student.status})`);
+        if (!isSuperAdmin && instituteId && student.instituteId !== instituteId) {
+            throw new ApiError(403, "Access denied. Student belongs to another institute.");
         }
 
-        // 2. GET CURRENT ENROLLMENT
-        const [currentEnrollment] = await db
+        if (student.status !== "ACTIVE") {
+            throw new ApiError(400, `Student ${studentId} is not active (status: ${student.status})`);
+        }
+
+        // 2. Get current active enrollment
+        const [currentEnrollment] = await tx
             .select()
             .from(studentEnrollmentTable)
             .where(
                 and(
                     eq(studentEnrollmentTable.studentId, studentId),
-                    eq(studentEnrollmentTable.status, 'ACTIVE')
+                    eq(studentEnrollmentTable.status, "ACTIVE")
                 )
-            ).limit(1);
+            )
+            .limit(1);
 
         if (!currentEnrollment) {
-            throw new Error(`No active enrollment found for student ${studentId}`);
+            throw new ApiError(400, `No active enrollment found for student ${studentId}`);
         }
 
-        // 3. VALIDATE TARGET CLASS
-        const [targetClass] = await db
+        // 3. Validate target class & tenant ownership
+        const [targetClass] = await tx
             .select()
             .from(classesTable)
             .where(eq(classesTable.id, targetClassId))
             .limit(1);
 
         if (!targetClass) {
-            throw new Error(`Target class ${targetClassId} not found`);
+            throw new ApiError(404, `Target class ${targetClassId} not found`);
+        }
+
+        if (targetClass.instituteId !== student.instituteId) {
+            throw new ApiError(403, "Target class belongs to a different institute");
         }
 
         if (targetClass.academicYearId !== targetAcademicYearId) {
-            throw new Error('Target class does not belong to target academic year');
+            throw new ApiError(400, "Target class does not belong to target academic year");
         }
 
-        // 4. DETERMINE TARGET SECTION
-        let finalSectionId = targetSectionId;
+        if (
+            currentEnrollment.academicYearId === targetAcademicYearId &&
+            currentEnrollment.classId === targetClassId &&
+            promotionType === "PROMOTED"
+        ) {
+            throw new ApiError(400, "Student is already enrolled in the target class for this academic year");
+        }
+
+        // 4. Determine target section
+        let finalSectionId: number | null = targetSectionId ?? null;
 
         if (!finalSectionId) {
-            // Auto-assign to first available section
-            const [firstSection] = await db
-                .select()
+            const [firstSection] = await tx
+                .select({ id: sectionsTable.id })
                 .from(sectionsTable)
                 .where(eq(sectionsTable.classId, targetClassId))
                 .limit(1);
 
-            finalSectionId = Number(firstSection?.id) || undefined;
+            finalSectionId = firstSection?.id ?? null;
         }
 
-        // Validate section belongs to target class
         if (finalSectionId) {
-            const [section] = await db
+            const [section] = await tx
                 .select()
                 .from(sectionsTable)
                 .where(eq(sectionsTable.id, finalSectionId))
                 .limit(1);
 
             if (!section || section.classId !== targetClassId) {
-                throw new Error('Section does not belong to target class');
+                throw new ApiError(400, "Section does not belong to target class");
             }
         }
 
-        // 5. CLOSE CURRENT ENROLLMENT
-        const exitReasonMap = {
-            'PROMOTED': `Promoted to ${targetClass.className}`,
-            'DETAINED': `Detained in ${targetClass.className}`,
-            'REPEATED': `Repeated ${targetClass.className}`
+        // 5. Close current enrollment
+        const exitReasonMap: Record<PromotionType, string> = {
+            PROMOTED: `Promoted to ${targetClass.className}`,
+            DETAINED: `Detained in ${targetClass.className}`,
+            REPEATED: `Repeated ${targetClass.className}`
         };
 
-        await db
+        const todayStr = new Date().toISOString().split("T")[0]!;
+
+        await tx
             .update(studentEnrollmentTable)
             .set({
-                status: 'COMPLETED',
-                exitDate: new Date().toISOString().split('T')[0], // Convert to YYYY-MM-DD,
+                status: "COMPLETED",
+                exitDate: todayStr,
                 exitReason: exitReasonMap[promotionType],
                 updatedAt: new Date()
             })
             .where(eq(studentEnrollmentTable.id, currentEnrollment.id));
 
-
-        // 6. CREATE NEW ENROLLMENT
-        const [newEnrollment] = await db
+        // 6. Create new active enrollment
+        const [newEnrollment] = await tx
             .insert(studentEnrollmentTable)
             .values({
-                studentId: studentId,
+                studentId,
                 classId: targetClassId,
                 sectionId: finalSectionId,
                 academicYearId: targetAcademicYearId,
-                enrollmentDate: String(new Date().toISOString().split('T')[0]), // Convert to YYYY-MM-DD
-                status: 'ACTIVE',
+                enrollmentDate: todayStr,
+                status: "ACTIVE"
             })
             .returning();
 
-        // 7. UPDATE STUDENT RECORD
-        await db
+        // 7. Update student record
+        await tx
             .update(studentsTable)
             .set({
                 currentClassId: targetClassId,
                 currentSectionId: finalSectionId,
-                rollNo: null,  // Reset roll number
+                rollNo: null
             })
             .where(eq(studentsTable.id, studentId));
 
-        // 8. RETURN SUCCESS
         return {
             success: true,
             studentId,
@@ -141,9 +161,5 @@ export const promoteSingleStudent = async ({
             toSectionId: finalSectionId,
             promotionType
         };
-
-    } catch (error: any) {
-        console.error(`❌ Failed to promote student ${studentId}:`, error);
-        throw error;
-    }
+    });
 };
