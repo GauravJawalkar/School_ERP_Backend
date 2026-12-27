@@ -1,4 +1,4 @@
-import { boolean, date, integer, pgEnum, pgTable, timestamp, uuid, varchar, text } from "drizzle-orm/pg-core";
+import { boolean, date, index, integer, pgEnum, pgTable, timestamp, uuid, varchar, text } from "drizzle-orm/pg-core";
 import { instituteProfileTable } from "../institute/instituteProfile.model";
 import { staffTable } from "../staff/staff.model";
 import { usersTable } from "../user/users.model";
@@ -7,6 +7,7 @@ import { enrollmentStatusEnum, studentsTable } from "../students/students.model"
 export const classSectionEnums = pgEnum('classSectionName', ['A', 'B', 'C', 'D', 'E', 'F'])
 export const subjectTypeEnum = pgEnum('subjectType', ['THEORY', 'PRACTICAL', 'LAB'])
 export const daysOfWeekEnum = pgEnum('daysOfWeek', ['1', '2', '3', '4', '5', '6', '7'])
+export const timetableSlotTypeEnum = pgEnum('timetable_slot_type', ['CLASS', 'SHORT_BREAK', 'LONG_BREAK'])
 export const applicationStatusEnum = pgEnum('applicationStatus', ['PENDING', 'APPROVED', 'REJECTED', 'INQUIRY']);
 
 export const academicYearsTable = pgTable('academicYearsTable', {
@@ -99,12 +100,26 @@ export const subjectAllocationsTable = pgTable('subjectAllocationsTable', {
     teacherId: integer('teacherId').references(() => staffTable.id, { onDelete: 'cascade' })
 })
 
-export const timeTableSlotsTable = pgTable('timeTableSlotsTable', {
-    id: integer('id').generatedAlwaysAsIdentity().primaryKey(),
-    classId: integer('classId').references(() => classesTable.id, { onDelete: 'cascade' }).notNull(),
-    sectionId: integer('sectionId').references(() => sectionsTable.id, { onDelete: 'cascade' }).notNull(),
-    dayOfWeek: daysOfWeekEnum('dayOfWeek').notNull(),
-    startTime: varchar('startTime', { length: 10 }).notNull(),
-    endTime: varchar('endTime', { length: 10 }).notNull(),
-    subjectAllocationId: integer('subjectAllocationId').references(() => subjectAllocationsTable.id, { onDelete: 'cascade' }).notNull(),
-})
+export const timeTableSlotsTable = pgTable(
+    'timeTableSlotsTable',
+    {
+        id: integer('id').generatedAlwaysAsIdentity().primaryKey(),
+        instituteId: integer('instituteId').references(() => instituteProfileTable.id, { onDelete: 'cascade' }),
+        academicYearId: integer('academicYearId').references(() => academicYearsTable.id, { onDelete: 'cascade' }),
+        classId: integer('classId').references(() => classesTable.id, { onDelete: 'cascade' }).notNull(),
+        sectionId: integer('sectionId').references(() => sectionsTable.id, { onDelete: 'cascade' }).notNull(),
+        dayOfWeek: daysOfWeekEnum('dayOfWeek').notNull(),
+        startTime: varchar('startTime', { length: 10 }).notNull(),
+        endTime: varchar('endTime', { length: 10 }).notNull(),
+        subjectAllocationId: integer('subjectAllocationId').references(() => subjectAllocationsTable.id, { onDelete: 'cascade' }),
+        slotType: timetableSlotTypeEnum('slotType').default('CLASS').notNull(),
+        label: varchar('label', { length: 80 }),
+        roomNumber: varchar('roomNumber', { length: 30 }),
+        createdAt: timestamp('createdAt').defaultNow().notNull(),
+        updatedAt: timestamp('updatedAt').$onUpdate(() => new Date())
+    },
+    (t) => [
+        index('idx_timetable_section_day').on(t.sectionId, t.dayOfWeek),
+        index('idx_timetable_inst_day').on(t.instituteId, t.dayOfWeek)
+    ]
+);

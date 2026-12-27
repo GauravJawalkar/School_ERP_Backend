@@ -1,16 +1,13 @@
 import Router from 'express';
 import {
-    allocateTeacherToSubject,
     createClassSection,
     updateClassSection,
     deleteClassSection,
-    createClassSubject,
     createSchool,
     createSchoolAdmin,
     createSchoolClass,
     updateSchoolClass,
     deleteSchoolClass,
-    createSubject,
     getAllSchools,
     getSchoolDetails,
     updateSchoolDetails,
@@ -19,6 +16,17 @@ import {
     softDeleteSchool,
     hardDeleteSchool
 } from '../controllers/institute.controller';
+import {
+    createAllocation,
+    createClassSubject as createHardenedClassSubject,
+    createSubject as createHardenedSubject
+} from '../controllers/academics.controller';
+import {
+    createAllocationSchema,
+    createClassSubjectSchema,
+    createSubjectBodySchema
+} from '../validators/academics.validator';
+import { checkSubscriptionLimits } from '../middlewares/checkSubscriptionLimits.middleware';
 import { asyncHandler } from '../utils/asyncHandler';
 import { upload } from '../middlewares/multer.middleware';
 import { authenticateUser } from '../middlewares/authenticate.middleware';
@@ -30,7 +38,6 @@ import {
     createClassSchema,
     createSchoolAdminSchema,
     createSectionSchema,
-    createSubjectSchema,
     schoolSlugParamSchema,
     updateClassSchema,
     updateSchoolStatusSchema,
@@ -65,6 +72,7 @@ router
     .route('/createClass')
     .post(
         authenticateUser,
+        checkSubscriptionLimits({ module: 'class' }),
         checkUserPersmission(['class.create']),
         validate(createClassSchema),
         createSchoolClass
@@ -74,12 +82,14 @@ router
     .route('/class/:id')
     .patch(
         authenticateUser,
+        checkSubscriptionLimits({ module: 'class' }),
         checkUserPersmission(['class.update']),
         validate(updateClassSchema),
         updateSchoolClass
     )
     .delete(
         authenticateUser,
+        checkSubscriptionLimits({ module: 'class' }),
         checkUserPersmission(['class.delete']),
         validate({ params: idParamSchema }),
         deleteSchoolClass
@@ -89,6 +99,7 @@ router
     .route('/createSection')
     .post(
         authenticateUser,
+        checkSubscriptionLimits({ module: 'class' }),
         checkUserPersmission(['class.create']),
         validate(createSectionSchema),
         createClassSection
@@ -98,12 +109,14 @@ router
     .route('/section/:id')
     .patch(
         authenticateUser,
+        checkSubscriptionLimits({ module: 'class' }),
         checkUserPersmission(['class.update']),
         validate(updateSectionSchema),
         updateClassSection
     )
     .delete(
         authenticateUser,
+        checkSubscriptionLimits({ module: 'class' }),
         checkUserPersmission(['class.delete']),
         validate({ params: idParamSchema }),
         deleteClassSection
@@ -113,25 +126,30 @@ router
     .route('/createSubject')
     .post(
         authenticateUser,
+        checkSubscriptionLimits({ module: 'subject' }),
         checkUserPersmission(['subject.create']),
-        validate(createSubjectSchema),
-        createSubject
+        validate(createSubjectBodySchema),
+        asyncHandler(createHardenedSubject)
     );
 
 router
     .route('/createClassSubject')
     .post(
         authenticateUser,
+        checkSubscriptionLimits({ module: 'subject' }),
         checkUserPersmission(['subject.create']),
-        createClassSubject
+        validate(createClassSubjectSchema),
+        asyncHandler(createHardenedClassSubject)
     );
 
 router
     .route('/allocateTeacherToSubject')
     .post(
         authenticateUser,
-        checkUserPersmission(['user.assign_role']),
-        allocateTeacherToSubject
+        checkSubscriptionLimits({ module: 'subject' }),
+        checkUserPersmission(['subject.update']),
+        validate(createAllocationSchema),
+        asyncHandler(createAllocation)
     );
 
 router

@@ -65,6 +65,8 @@ import permissionRouter from "./routes/permission.routes";
 import rolesRouter from "./routes/roles.routes";
 import teacherRouter from "./routes/teacher.routes";
 import saasRouter from "./routes/saas.routes";
+import academicsRouter from "./routes/academics.routes";
+import attendanceRouter from "./routes/attendance.routes";
 
 // Routes
 app.use("/api/v1/auth/login", authRateLimiter);
@@ -82,6 +84,8 @@ app.use("/api/v1/permission", permissionRouter);
 app.use("/api/v1/roles", rolesRouter);
 app.use("/api/v1/teacher", teacherRouter);
 app.use("/api/v1/saas", saasRouter);
+app.use("/api/v1/academics", academicsRouter);
+app.use("/api/v1/attendance", attendanceRouter);
 
 // 404 & Global Error Handler
 app.use(notFoundHandler);
