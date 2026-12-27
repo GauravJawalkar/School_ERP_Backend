@@ -108,3 +108,43 @@ export const instituteStatusParamSchema = {
         instituteId: positiveInt
     })
 };
+
+export const dashboardChartsQuerySchema = {
+    query: z.object({
+        year: z.coerce.number().int().min(2020).max(2100).optional()
+    })
+};
+
+export const remindSubscriptionSchema = {
+    body: z.object({
+        instituteId: positiveInt
+    })
+};
+
+export const updatePlatformSettingsSchema = {
+    body: z.object({
+        platformName: trimmedString("Platform name", 2, 120),
+        supportEmail: z.string().trim().email("Valid support email is required").max(255),
+        baseDomain: trimmedString("Base domain", 3, 120),
+        trialPeriodDays: z.coerce.number().int().min(0).max(365),
+        allowRegistration: z.boolean(),
+
+        stripePublicKey: z.string().trim().max(255).optional().default(""),
+        stripeSecretKey: z.string().trim().max(255).optional().default(""),
+        razorpayKeyId: z.string().trim().max(255).optional().default(""),
+        razorpayKeySecret: z.string().trim().max(255).optional().default(""),
+        sandboxMode: z.boolean(),
+
+        defaultStudentLimit: z.coerce.number().int().min(-1, "Limit must be -1 (Unlimited) or >= 0"),
+        defaultStaffLimit: z.coerce.number().int().min(-1, "Limit must be -1 (Unlimited) or >= 0"),
+        maxUploadSizeMb: z.coerce.number().int().min(1).max(100),
+        backupInterval: z.enum(["HOURLY", "DAILY", "WEEKLY", "MONTHLY"]),
+        maintenanceMode: z.boolean(),
+
+        smtpHost: z.string().trim().max(255).optional().default(""),
+        smtpPort: z.coerce.number().int().min(1).max(65535),
+        smtpSender: z.string().trim().max(255).optional().default(""),
+        smtpUsername: z.string().trim().max(255).optional().default(""),
+        smtpPassword: z.string().trim().max(255).optional().default("")
+    })
+};

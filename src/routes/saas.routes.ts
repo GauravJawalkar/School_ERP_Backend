@@ -23,13 +23,24 @@ import {
     assignSubscriptionSchema,
     createPlanSchema,
     createPriceSchema,
+    dashboardChartsQuerySchema,
     instituteStatusParamSchema,
     issueInvoiceSchema,
     reconcileInvoiceParamSchema,
+    remindSubscriptionSchema,
     resendAlertSchema,
     updatePlanSchema,
+    updatePlatformSettingsSchema,
     updatePriceSchema
 } from "../validators/saas.validator";
+import {
+    getDashboardCharts,
+    getDashboardStats,
+    getPlatformSettings,
+    remindSubscription,
+    updatePlatformSettings
+} from "../controllers/dashboard.controller";
+import { asyncHandler } from "../utils/asyncHandler";
 import { idParamSchema } from "../validators/common.validator";
 import { getLoggedInUserDetails } from "../services/auth.service";
 import type { Request, Response, NextFunction } from "express";
@@ -155,6 +166,47 @@ router.post(
     checkUserPersmission(["saas.subscription.manage"]),
     validate(issueInvoiceSchema),
     issueInvoice
+);
+
+// --- SUPER ADMIN DASHBOARD & ANALYTICS ---
+router.get(
+    "/dashboard/stats",
+    checkUserRoles([superAdmin]),
+    checkUserPersmission(["saas.institute.view_all"]),
+    asyncHandler(getDashboardStats)
+);
+
+router.get(
+    "/dashboard/charts",
+    checkUserRoles([superAdmin]),
+    checkUserPersmission(["saas.billing.view"]),
+    validate(dashboardChartsQuerySchema),
+    asyncHandler(getDashboardCharts)
+);
+
+// --- PLATFORM SETTINGS ---
+router.get(
+    "/settings/config",
+    checkUserRoles([superAdmin]),
+    checkUserPersmission(["saas.settings"]),
+    asyncHandler(getPlatformSettings)
+);
+
+router.put(
+    "/settings/config",
+    checkUserRoles([superAdmin]),
+    checkUserPersmission(["saas.settings"]),
+    validate(updatePlatformSettingsSchema),
+    asyncHandler(updatePlatformSettings)
+);
+
+// --- RENEWAL REMINDER ---
+router.post(
+    "/subscriptions/remind",
+    checkUserRoles([superAdmin]),
+    checkUserPersmission(["saas.subscription.manage"]),
+    validate(remindSubscriptionSchema),
+    asyncHandler(remindSubscription)
 );
 
 // --- TENANT LEVEL ENDPOINTS (School Admins / Staff check their own status) ---

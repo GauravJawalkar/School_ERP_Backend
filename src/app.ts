@@ -2,9 +2,9 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { sql } from "drizzle-orm";
-import { db } from "./db";
+import { db, verifyDatabaseConnection } from "./db";
 import { startSubscriptionExpiryJob } from "./jobs/subscriptionExpiry.job";
 import { errorHandler, notFoundHandler } from "./middlewares/error.middleware";
 
@@ -87,7 +87,12 @@ app.use("/api/v1/saas", saasRouter);
 app.use(notFoundHandler);
 app.use(errorHandler);
 
-app.listen(PORT, () => {
+app.listen(PORT, async () => {
     console.log(`Server running on http://localhost:${PORT}`);
-    startSubscriptionExpiryJob();
+    const dbReady = await verifyDatabaseConnection();
+    if (dbReady) {
+        startSubscriptionExpiryJob();
+    } else {
+        console.warn("Skipping subscription expiry cron start until PostgreSQL is reachable.");
+    }
 });

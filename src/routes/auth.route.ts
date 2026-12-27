@@ -3,19 +3,25 @@ import { forgotPassword, loginUser, refreshToken, resetPassword, signupUser, upd
 import { upload } from "../middlewares/multer.middleware";
 import { authenticateUser } from "../middlewares/authenticate.middleware";
 import { checkUserPersmission } from "../middlewares/checkPermission.middleware";
+import { checkUserRoles } from "../middlewares/checkRoles.middleware";
+import { superAdmin } from "../constants/auth.constants";
 import { validate } from "../middlewares/validate.middleware";
 import { forgotPasswordSchema, loginSchema, resetPasswordSchema, signupSchema, updateProfileSchema } from "../validators/auth.validator";
 
 const router = Router();
 
-router.route('/signup').post(upload.fields(
-    [
+router.route('/signup').post(
+    authenticateUser,
+    checkUserRoles([superAdmin]),
+    upload.fields([
         {
             name: 'profileImage',
             maxCount: 1
         }
-    ]
-), validate(signupSchema), signupUser);
+    ]),
+    validate(signupSchema),
+    signupUser
+);
 router.route('/login').post(validate(loginSchema), loginUser);
 router.route('/forgotPassword').post(validate(forgotPasswordSchema), forgotPassword);
 router.route('/resetPassword').post(validate(resetPasswordSchema), resetPassword);

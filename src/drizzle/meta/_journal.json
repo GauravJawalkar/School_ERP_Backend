@@ -43,6 +43,13 @@
       "when": 1788589106799,
       "tag": "0005_complex_vulcan",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798388387777,
+      "tag": "0006_windy_tinkerer",
+      "breakpoints": true
     }
   ]
 }

@@ -50,8 +50,15 @@ export const errorHandler = (
         });
     }
 
-    // 5. Common PostgreSQL constraint errors (Drizzle wraps pg error on .cause)
+    // 5. Common PostgreSQL / connection errors (Drizzle wraps pg error on .cause)
     const pgCode = err?.code || err?.cause?.code;
+    if (pgCode === "ECONNREFUSED" || pgCode === "ENOTFOUND" || pgCode === "ETIMEDOUT") {
+        return res.status(503).json({
+            success: false,
+            status: 503,
+            message: "Database service is temporarily unreachable. Please ensure PostgreSQL is running."
+        });
+    }
     if (pgCode === "23505") {
         return res.status(409).json({
             success: false,

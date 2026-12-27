@@ -15,8 +15,11 @@ import {
     getSchoolDetails,
     updateSchoolDetails,
     updateSchoolStatus,
-    updateUserStatus
+    updateUserStatus,
+    softDeleteSchool,
+    hardDeleteSchool
 } from '../controllers/institute.controller';
+import { asyncHandler } from '../utils/asyncHandler';
 import { upload } from '../middlewares/multer.middleware';
 import { authenticateUser } from '../middlewares/authenticate.middleware';
 import { checkUserPersmission } from '../middlewares/checkPermission.middleware';
@@ -176,6 +179,26 @@ router
         checkUserPersmission(['saas.subscription.manage', 'institute.update']),
         validate(updateSchoolStatusSchema),
         updateSchoolStatus
+    );
+
+router
+    .route('/:slug/hard')
+    .delete(
+        authenticateUser,
+        checkUserRoles([superAdmin]),
+        checkUserPersmission(['saas.institute.delete']),
+        validate(schoolSlugParamSchema),
+        asyncHandler(hardDeleteSchool)
+    );
+
+router
+    .route('/:slug')
+    .delete(
+        authenticateUser,
+        checkUserRoles([superAdmin]),
+        checkUserPersmission(['saas.institute.delete']),
+        validate(schoolSlugParamSchema),
+        asyncHandler(softDeleteSchool)
     );
 
 export default router;

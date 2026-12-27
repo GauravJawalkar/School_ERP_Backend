@@ -13,6 +13,69 @@ interface FirstTimeCredentialsEmailParams {
     instituteId: number;
 }
 
+export const sendAdminWelcomeEmail = async ({
+    email,
+    fullName,
+    temporaryPassword,
+    roleName,
+    schoolName
+}: {
+    email: string;
+    fullName: string;
+    temporaryPassword: string;
+    roleName: string;
+    schoolName: string;
+}): Promise<{ success: boolean; message: string }> => {
+    try {
+        const transporter = nodemailer.createTransport({
+            host: process.env.MAIL_HOST!,
+            port: parseInt(process.env.MAIL_PORT || "587"),
+            secure: false,
+            auth: {
+                user: process.env.MAIL_USER!,
+                pass: process.env.MAIL_USER_PASSWORD!
+            },
+            tls: {
+                rejectUnauthorized: false
+            }
+        });
+
+        const loginUrl = process.env.FRONTEND_URL || "https://layernlooms.com";
+
+        await transporter.sendMail({
+            from: {
+                name: `${schoolName} - School ERP`,
+                address: process.env.MAIL_USER!
+            },
+            to: email,
+            subject: `Welcome to ${schoolName} — Your ${roleName.replace(/_/g, " ")} Login Details`,
+            html: `
+                <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #111827;">
+                    <h2 style="margin: 0 0 8px;">Welcome, ${fullName}</h2>
+                    <p style="color: #4b5563; line-height: 1.5;">
+                        Your account for <strong>${schoolName}</strong> has been created with the role <strong>${roleName.replace(/_/g, " ")}</strong>.
+                    </p>
+                    <div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; margin: 20px 0;">
+                        <p style="margin: 0 0 6px;"><strong>Email:</strong> ${email}</p>
+                        <p style="margin: 0;"><strong>Temporary Password:</strong> ${temporaryPassword}</p>
+                    </div>
+                    <p style="color: #b91c1c; font-size: 13px;">
+                        Please change your password immediately after signing in.
+                    </p>
+                    <a href="${loginUrl}/login" style="display: inline-block; margin-top: 12px; padding: 10px 20px; background: #000000; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: 600;">
+                        Sign In to Portal
+                    </a>
+                </div>
+            `
+        });
+
+        return { success: true, message: "Welcome email sent" };
+    } catch (error: any) {
+        console.error("Failed to send admin welcome email:", error?.message || error);
+        return { success: false, message: error?.message || "Failed to send welcome email" };
+    }
+};
+
 export const sendFirstTimeCredentialsEmail = async ({
     parentEmail,
     studentName,

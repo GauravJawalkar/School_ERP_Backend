@@ -7,6 +7,7 @@ import bcrypt from "bcrypt";
 import type { TokenUser } from "../interface";
 import { getLoggedInUserDetails } from "../services/auth.service";
 import { slugify } from "../helpers/slugifyDeslugify";
+import { sendAdminWelcomeEmail } from "../helpers/firstTimeLoginEmail";
 
 const createSchool = async (req: Request, res: Response) => {
     try {
@@ -259,9 +260,25 @@ const createSchoolAdmin = async (req: Request, res: Response) => {
                 .json({ status: 500, message: "Failed to assign role to user" });
         }
 
+        const [schoolInfo] = await db
+            .select({ schoolName: instituteProfileTable.schoolName })
+            .from(instituteProfileTable)
+            .where(eq(instituteProfileTable.id, instituteId))
+            .limit(1);
+
+        // Non-blocking welcome email so SMTP issues never fail account creation
+        const emailResult = await sendAdminWelcomeEmail({
+            email,
+            fullName: `${firstName} ${lastName}`.trim(),
+            temporaryPassword: password,
+            roleName: targetRole.name,
+            schoolName: schoolInfo?.schoolName || "School ERP"
+        });
+
         return res.status(201).json({
             success: true,
             message: `School Admin created successfully with ${roleName} role`,
+            emailSent: emailResult.success,
             data: {
                 user: schoolAdmin,
                 role: targetRole.name,
@@ -1322,6 +1339,90 @@ const deleteClassSection = async (req: Request, res: Response) => {
     }
 };
 
+const softDeleteSchool = async (req: Request, res: Response) => {
+    const slug = String(req.params.slug);
+
+    const [existing] = await db
+        .select()
+        .from(instituteProfileTable)
+        .where(eq(instituteProfileTable.slug, slug))
+        .limit(1);
+
+    if (!existing) {
+        return res.status(404).json({
+            success: false,
+            status: 404,
+            message: "Institute not found"
+        });
+    }
+
+    let updatedInstitute: any;
+
+    await db.transaction(async (tx) => {
+        const [archived] = await tx
+            .update(instituteProfileTable)
+            .set({ status: "INACTIVE", updatedAt: new Date() })
+            .where(eq(instituteProfileTable.id, existing.id))
+            .returning();
+
+        updatedInstitute = archived;
+
+        await tx
+            .update(instituteSubscriptionsTable)
+            .set({ status: "CANCELED", updatedAt: new Date() })
+            .where(
+                and(
+                    eq(instituteSubscriptionsTable.instituteId, existing.id),
+                    eq(instituteSubscriptionsTable.status, "ACTIVE")
+                )
+            );
+    });
+
+    return res.status(200).json({
+        success: true,
+        status: 200,
+        message: `${existing.schoolName} has been deactivated (soft deleted).`,
+        data: updatedInstitute
+    });
+};
+
+const hardDeleteSchool = async (req: Request, res: Response) => {
+    const slug = String(req.params.slug);
+
+    const [existing] = await db
+        .select()
+        .from(instituteProfileTable)
+        .where(eq(instituteProfileTable.slug, slug))
+        .limit(1);
+
+    if (!existing) {
+        return res.status(404).json({
+            success: false,
+            status: 404,
+            message: "Institute not found"
+        });
+    }
+
+    // Safety guard: require soft-delete (INACTIVE) before permanent deletion
+    if (existing.status === "ACTIVE") {
+        return res.status(400).json({
+            success: false,
+            status: 400,
+            message: "Please soft-delete (deactivate) this institute first before permanently deleting it."
+        });
+    }
+
+    await db
+        .delete(instituteProfileTable)
+        .where(eq(instituteProfileTable.id, existing.id));
+
+    return res.status(200).json({
+        success: true,
+        status: 200,
+        message: `${existing.schoolName} and all associated data have been permanently deleted.`
+    });
+};
+
 export {
     createSchool,
     createSchoolAdmin,
@@ -1338,5 +1439,7 @@ export {
     updateUserStatus,
     getSchoolDetails,
     updateSchoolDetails,
-    updateSchoolStatus
+    updateSchoolStatus,
+    softDeleteSchool,
+    hardDeleteSchool
 };
