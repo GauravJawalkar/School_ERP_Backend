@@ -78,6 +78,13 @@
       "when": 1798402859084,
       "tag": "0010_gigantic_excalibur",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798405619302,
+      "tag": "0011_heavy_the_fallen",
+      "breakpoints": true
     }
   ]
 }

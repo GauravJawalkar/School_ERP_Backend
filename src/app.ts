@@ -74,6 +74,11 @@ import payrollRouter from "./routes/payroll.routes";
 import noticesRouter from "./routes/notices.routes";
 import homeworkRouter from "./routes/homework.routes";
 import certificatesRouter from "./routes/certificates.routes";
+import libraryRouter from "./routes/library.routes";
+import transportRouter from "./routes/transport.routes";
+import visitorsRouter from "./routes/visitors.routes";
+import messagesRouter from "./routes/messages.routes";
+import reportsRouter from "./routes/reports.routes";
 
 // Routes
 app.use("/api/v1/auth/login", authRateLimiter);
@@ -100,6 +105,11 @@ app.use("/api/v1/payroll", payrollRouter);
 app.use("/api/v1/notices", noticesRouter);
 app.use("/api/v1/homework", homeworkRouter);
 app.use("/api/v1/certificates", certificatesRouter);
+app.use("/api/v1/library", libraryRouter);
+app.use("/api/v1/transport", transportRouter);
+app.use("/api/v1/visitors", visitorsRouter);
+app.use("/api/v1/messages", messagesRouter);
+app.use("/api/v1/reports", reportsRouter);
 
 // 404 & Global Error Handler
 app.use(notFoundHandler);
