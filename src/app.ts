@@ -67,6 +67,9 @@ import teacherRouter from "./routes/teacher.routes";
 import saasRouter from "./routes/saas.routes";
 import academicsRouter from "./routes/academics.routes";
 import attendanceRouter from "./routes/attendance.routes";
+import examsRouter from "./routes/exams.routes";
+import marksRouter from "./routes/marks.routes";
+import reportCardsRouter from "./routes/reportCards.routes";
 
 // Routes
 app.use("/api/v1/auth/login", authRateLimiter);
@@ -86,6 +89,9 @@ app.use("/api/v1/teacher", teacherRouter);
 app.use("/api/v1/saas", saasRouter);
 app.use("/api/v1/academics", academicsRouter);
 app.use("/api/v1/attendance", attendanceRouter);
+app.use("/api/v1/exams", examsRouter);
+app.use("/api/v1/marks", marksRouter);
+app.use("/api/v1/report-cards", reportCardsRouter);
 
 // 404 & Global Error Handler
 app.use(notFoundHandler);
