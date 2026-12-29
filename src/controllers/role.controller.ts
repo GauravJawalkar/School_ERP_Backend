@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 import { db } from "../db";
-import { rolesTable, rolePermissionTable, permissionsTable } from "../models";
-import { eq, or, and } from "drizzle-orm";
+import { rolesTable, rolePermissionTable, permissionsTable, userRoleTable, usersTable } from "../models";
+import { eq, or, and, sql } from "drizzle-orm";
 import { getLoggedInUserDetails } from "../services/auth.service";
 
 const getRolesList = async (req: Request, res: Response) => {
@@ -50,6 +50,29 @@ const getRolesList = async (req: Request, res: Response) => {
             }
         });
 
+        // 3b. Count real active users per role (platform-wide for super admin, school-scoped otherwise)
+        const activeUserCounts = await db
+            .select({
+                roleId: userRoleTable.roleId,
+                count: sql<number>`count(distinct ${userRoleTable.userId})::int`
+            })
+            .from(userRoleTable)
+            .innerJoin(usersTable, eq(usersTable.id, userRoleTable.userId))
+            .where(
+                isSuperAdmin
+                    ? eq(usersTable.isActive, true)
+                    : and(
+                        eq(usersTable.isActive, true),
+                        eq(usersTable.instituteId, instituteId)
+                    )
+            )
+            .groupBy(userRoleTable.roleId);
+
+        const userCountByRole: Record<number, number> = {};
+        activeUserCounts.forEach((row) => {
+            userCountByRole[row.roleId] = Number(row.count) || 0;
+        });
+
         // 4. Combine into final payload structure matching RolesDashboard expectations
         const rolesData = roles.map((role) => ({
             id: role.id,
@@ -57,7 +80,7 @@ const getRolesList = async (req: Request, res: Response) => {
             description: role.description || `Configured security template for ${role.name}`,
             isSystemRole: role.isSystemRole,
             permissionsCount: permissionsByRole[role.id]?.length || 0,
-            assignedUsersCount: role.isSystemRole ? 3 : 0, // Active users bind count placeholder
+            assignedUsersCount: userCountByRole[role.id] || 0,
             permissions: permissionsByRole[role.id] || []
         }));
 
