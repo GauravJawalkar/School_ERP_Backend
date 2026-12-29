@@ -7,6 +7,11 @@ import { MAX_IMAGE_SIZE_BYTES } from "../middlewares/multer.middleware";
 import { createUserAccountInTx } from "../services/onboarding.service";
 import { asyncHandler } from "../utils/asyncHandler";
 import { ApiError } from "../utils/ApiError";
+import {
+    getUserAccountStatus,
+    rejectInactiveAccount,
+    setUserStatusCache
+} from "../helpers/userStatusCache";
 import bcrypt from 'bcrypt'
 import { generateAccessToken, generateRefreshToken } from "../helpers/tokenGenerator";
 import type { TokenUser } from "../interface";
@@ -81,7 +86,11 @@ const loginUser = async (req: Request, res: Response) => {
         const [user] = await db.select().from(usersTable).where(eq(usersTable.email, email));
 
         if (user?.isActive === false) {
-            return res.status(403).json({ message: "Account Deactivated. Please contact administrator.", status: 403 })
+            return res.status(403).json({
+                code: "ACCOUNT_DEACTIVATED",
+                message: "Account Deactivated. Please contact administrator.",
+                status: 403
+            });
         }
 
         if (!user) {
@@ -139,6 +148,7 @@ const loginUser = async (req: Request, res: Response) => {
 
         const accessToken = generateAccessToken(payload);
         const refreshToken = generateRefreshToken(payload);
+        setUserStatusCache(user.id, "ACTIVE");
 
         const isProd = process.env.NODE_ENV === "production";
 
@@ -329,6 +339,12 @@ const refreshToken = async (req: Request, res: Response) => {
         }
 
         const user = jwt.verify(refreshToken, process.env.REFRESH_TOKEN_SECRET!) as TokenUser;
+
+        // Always verify user still exists & is active directly in DB before minting a new access token
+        const accountStatus = await getUserAccountStatus(user.id, { bypassCache: true });
+        if (accountStatus !== "ACTIVE") {
+            return rejectInactiveAccount(res, accountStatus);
+        }
 
         // Create payload for new access token
         const payload: TokenUser = {

@@ -8,6 +8,7 @@ import type { TokenUser } from "../interface";
 import { getLoggedInUserDetails } from "../services/auth.service";
 import { slugify } from "../helpers/slugifyDeslugify";
 import { sendAdminWelcomeEmail } from "../helpers/firstTimeLoginEmail";
+import { invalidateUserStatusCache } from "../helpers/userStatusCache";
 
 const createSchool = async (req: Request, res: Response) => {
     try {
@@ -908,7 +909,19 @@ const updateUserStatus = async (req: Request, res: Response) => {
             return res.status(404).json({ message: "User not found", status: 404 })
         }
 
-        const { instituteId: loggedInInstId, isSuperAdmin } = await getLoggedInUserDetails(req);
+        const {
+            instituteId: loggedInInstId,
+            isSuperAdmin,
+            loggedInUserId
+        } = await getLoggedInUserDetails(req);
+
+        if (loggedInUserId && userId === loggedInUserId && !isActive) {
+            return res.status(400).json({
+                message: "You cannot deactivate your own active account.",
+                status: 400
+            });
+        }
+
         if (!isSuperAdmin && existingUser.instituteId !== loggedInInstId) {
             return res.status(403).json({
                 message: "Access denied. You cannot update users from another institute.",
@@ -916,10 +929,28 @@ const updateUserStatus = async (req: Request, res: Response) => {
             });
         }
 
+        if (!isSuperAdmin) {
+            const [isTargetSuper] = await db
+                .select({ id: userRoleTable.id })
+                .from(userRoleTable)
+                .innerJoin(rolesTable, eq(userRoleTable.roleId, rolesTable.id))
+                .where(
+                    and(eq(userRoleTable.userId, userId), eq(rolesTable.name, "SUPER_ADMIN"))
+                )
+                .limit(1);
+            if (isTargetSuper) {
+                return res.status(403).json({
+                    message: "Only a SUPER_ADMIN can modify a platform administrator.",
+                    status: 403
+                });
+            }
+        }
+
         const [updatedUser] = await db.update(usersTable)
             .set({ isActive })
             .where(eq(usersTable.id, userId))
             .returning({
+                id: usersTable.id,
                 firstName: usersTable.firstName,
                 lastName: usersTable.lastName,
                 email: usersTable.email,
@@ -929,6 +960,9 @@ const updateUserStatus = async (req: Request, res: Response) => {
         if (!updatedUser) {
             return res.status(400).json({ message: "Failed to update user status", status: 400 })
         }
+
+        // Immediate 0-second session revocation / reactivation
+        invalidateUserStatusCache(userId);
 
         return res.status(200).json({ message: "User status updated successfully", data: updatedUser, status: 200 })
 
@@ -1423,6 +1457,147 @@ const hardDeleteSchool = async (req: Request, res: Response) => {
     });
 };
 
+/**
+ * Step 1: Soft-remove (deactivate) a School Admin.
+ * Immediately invalidates active JWT sessions & refresh tokens via userStatusCache.
+ */
+const deleteSchoolAdmin = async (req: Request, res: Response) => {
+    const userId = String(req.params.userId || "").trim();
+    const { loggedInUserId } = await getLoggedInUserDetails(req);
+
+    if (!userId) {
+        return res.status(400).json({ success: false, status: 400, message: "Admin userId is required" });
+    }
+    if (loggedInUserId && userId === loggedInUserId) {
+        return res.status(400).json({ success: false, status: 400, message: "You cannot deactivate your own account." });
+    }
+
+    const [target] = await db
+        .select({
+            id: usersTable.id,
+            firstName: usersTable.firstName,
+            lastName: usersTable.lastName,
+            email: usersTable.email,
+            isActive: usersTable.isActive
+        })
+        .from(usersTable)
+        .where(eq(usersTable.id, userId))
+        .limit(1);
+
+    if (!target) {
+        return res.status(404).json({ success: false, status: 404, message: "School admin not found" });
+    }
+
+    const targetRoles = await db
+        .select({ name: rolesTable.name })
+        .from(userRoleTable)
+        .innerJoin(rolesTable, eq(userRoleTable.roleId, rolesTable.id))
+        .where(eq(userRoleTable.userId, userId));
+
+    const roleNames = targetRoles.map((r) => r.name);
+    if (roleNames.includes("SUPER_ADMIN")) {
+        return res.status(403).json({
+            success: false,
+            status: 403,
+            message: "Cannot remove a SUPER_ADMIN via the school admin endpoint."
+        });
+    }
+    if (!roleNames.includes("SCHOOL_ADMIN")) {
+        return res.status(400).json({
+            success: false,
+            status: 400,
+            message: "Selected user does not hold the SCHOOL_ADMIN role."
+        });
+    }
+
+    await db
+        .update(usersTable)
+        .set({ isActive: false })
+        .where(eq(usersTable.id, userId));
+
+    invalidateUserStatusCache(userId);
+
+    return res.status(200).json({
+        success: true,
+        status: 200,
+        message: `${target.firstName} ${target.lastName} has been deactivated and signed out.`
+    });
+};
+
+/**
+ * Step 2: Permanently delete an already-deactivated School Admin.
+ * Removes role mappings and user row inside a transaction; ON DELETE SET NULL FKs preserve audit history.
+ */
+const hardDeleteSchoolAdmin = async (req: Request, res: Response) => {
+    const userId = String(req.params.userId || "").trim();
+    const { loggedInUserId } = await getLoggedInUserDetails(req);
+
+    if (!userId) {
+        return res.status(400).json({ success: false, status: 400, message: "Admin userId is required" });
+    }
+    if (loggedInUserId && userId === loggedInUserId) {
+        return res.status(400).json({ success: false, status: 400, message: "You cannot delete your own account." });
+    }
+
+    const [target] = await db
+        .select({
+            id: usersTable.id,
+            firstName: usersTable.firstName,
+            lastName: usersTable.lastName,
+            isActive: usersTable.isActive
+        })
+        .from(usersTable)
+        .where(eq(usersTable.id, userId))
+        .limit(1);
+
+    if (!target) {
+        return res.status(404).json({ success: false, status: 404, message: "School admin not found" });
+    }
+
+    const targetRoles = await db
+        .select({ name: rolesTable.name })
+        .from(userRoleTable)
+        .innerJoin(rolesTable, eq(userRoleTable.roleId, rolesTable.id))
+        .where(eq(userRoleTable.userId, userId));
+
+    const roleNames = targetRoles.map((r) => r.name);
+    if (roleNames.includes("SUPER_ADMIN")) {
+        return res.status(403).json({
+            success: false,
+            status: 403,
+            message: "Cannot permanently delete a SUPER_ADMIN via this endpoint."
+        });
+    }
+    if (!roleNames.includes("SCHOOL_ADMIN")) {
+        return res.status(400).json({
+            success: false,
+            status: 400,
+            message: "Selected user does not hold the SCHOOL_ADMIN role."
+        });
+    }
+
+    if (target.isActive) {
+        return res.status(409).json({
+            success: false,
+            status: 409,
+            message: "Please deactivate this school admin first before permanently deleting them."
+        });
+    }
+
+    await db.transaction(async (tx) => {
+        await tx.delete(userRoleTable).where(eq(userRoleTable.userId, userId));
+        await tx.delete(usersTable).where(eq(usersTable.id, userId));
+    });
+
+    invalidateUserStatusCache(userId);
+
+    return res.status(200).json({
+        success: true,
+        status: 200,
+        message: `${target.firstName} ${target.lastName} has been permanently deleted.`
+    });
+};
+
 export {
     createSchool,
     createSchoolAdmin,
@@ -1437,6 +1612,8 @@ export {
     allocateTeacherToSubject,
     getAllSchools,
     updateUserStatus,
+    deleteSchoolAdmin,
+    hardDeleteSchoolAdmin,
     getSchoolDetails,
     updateSchoolDetails,
     updateSchoolStatus,

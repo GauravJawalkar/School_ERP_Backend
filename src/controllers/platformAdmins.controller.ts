@@ -9,6 +9,7 @@ import {
     createUserAccountInTx,
     sendWelcomeEmailSafely
 } from "../services/onboarding.service";
+import { invalidateUserStatusCache } from "../helpers/userStatusCache";
 
 export const listSuperAdmins = async (_req: Request, res: Response) => {
     const rows = await db
@@ -150,6 +151,8 @@ export const updateSuperAdminStatus = async (req: Request, res: Response) => {
             email: usersTable.email,
             isActive: usersTable.isActive
         });
+
+    invalidateUserStatusCache(targetId);
 
     return res.status(200).json({
         success: true,

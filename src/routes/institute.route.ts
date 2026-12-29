@@ -13,6 +13,8 @@ import {
     updateSchoolDetails,
     updateSchoolStatus,
     updateUserStatus,
+    deleteSchoolAdmin,
+    hardDeleteSchoolAdmin,
     softDeleteSchool,
     hardDeleteSchool
 } from '../controllers/institute.controller';
@@ -44,6 +46,7 @@ import {
     updateSectionSchema,
     updateUserStatusSchema
 } from '../validators/institute.validator';
+import { z } from 'zod';
 import { idParamSchema } from '../validators/common.validator';
 import { onboardSchool } from '../controllers/onboard.controller';
 import { onboardSchoolSchema } from '../validators/onboarding.validator';
@@ -181,6 +184,26 @@ router
         checkUserRoles([superAdmin, schoolAdmin]),
         validate(updateUserStatusSchema),
         updateUserStatus
+    );
+
+router
+    .route('/school-admin/:userId')
+    .delete(
+        authenticateUser,
+        checkUserRoles([superAdmin]),
+        checkUserPersmission(['user.delete']),
+        validate({ params: z.object({ userId: z.string().uuid('Invalid admin user ID') }) }),
+        asyncHandler(deleteSchoolAdmin)
+    );
+
+router
+    .route('/school-admin/:userId/hard')
+    .delete(
+        authenticateUser,
+        checkUserRoles([superAdmin]),
+        checkUserPersmission(['user.delete']),
+        validate({ params: z.object({ userId: z.string().uuid('Invalid admin user ID') }) }),
+        asyncHandler(hardDeleteSchoolAdmin)
     );
 
 router
