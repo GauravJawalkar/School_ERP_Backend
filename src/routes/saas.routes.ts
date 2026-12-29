@@ -41,6 +41,15 @@ import {
     updatePlatformSettings
 } from "../controllers/dashboard.controller";
 import { asyncHandler } from "../utils/asyncHandler";
+import {
+    createSuperAdminAccount,
+    listSuperAdmins,
+    updateSuperAdminStatus
+} from "../controllers/platformAdmins.controller";
+import {
+    createSuperAdminSchema,
+    updateSuperAdminStatusSchema
+} from "../validators/onboarding.validator";
 import { idParamSchema } from "../validators/common.validator";
 import { getLoggedInUserDetails } from "../services/auth.service";
 import type { Request, Response, NextFunction } from "express";
@@ -198,6 +207,30 @@ router.put(
     checkUserPersmission(["saas.settings"]),
     validate(updatePlatformSettingsSchema),
     asyncHandler(updatePlatformSettings)
+);
+
+// --- PLATFORM SUPER ADMINS ---
+router.get(
+    "/admins",
+    checkUserRoles([superAdmin]),
+    checkUserPersmission(["saas.settings"]),
+    asyncHandler(listSuperAdmins)
+);
+
+router.post(
+    "/admins",
+    checkUserRoles([superAdmin]),
+    checkUserPersmission(["saas.settings"]),
+    validate(createSuperAdminSchema),
+    asyncHandler(createSuperAdminAccount)
+);
+
+router.patch(
+    "/admins/:id/status",
+    checkUserRoles([superAdmin]),
+    checkUserPersmission(["saas.settings"]),
+    validate(updateSuperAdminStatusSchema),
+    asyncHandler(updateSuperAdminStatus)
 );
 
 // --- RENEWAL REMINDER ---

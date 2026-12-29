@@ -45,8 +45,21 @@ import {
     updateUserStatusSchema
 } from '../validators/institute.validator';
 import { idParamSchema } from '../validators/common.validator';
+import { onboardSchool } from '../controllers/onboard.controller';
+import { onboardSchoolSchema } from '../validators/onboarding.validator';
 
 const router = Router();
+
+router
+    .route('/onboard')
+    .post(
+        authenticateUser,
+        checkUserRoles([superAdmin]),
+        checkUserPersmission(['saas.institute.create']),
+        uploadImage.fields([{ name: 'instituteLogo', maxCount: 1 }]),
+        validate(onboardSchoolSchema),
+        asyncHandler(onboardSchool)
+    );
 
 router
     .route('/createInstitute')
