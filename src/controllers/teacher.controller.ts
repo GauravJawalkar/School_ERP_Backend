@@ -14,9 +14,14 @@ import {
     subjectAllocationsTable,
     academicYearsTable
 } from "../models";
-import { and, eq, inArray, isNotNull, or, ilike } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, or, ilike, sql } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import { getLoggedInUserDetails } from "../services/auth.service";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 // 1. Get all teachers with profile details
 export const getTeachers = async (req: Request, res: Response) => {
@@ -60,59 +65,106 @@ export const getTeachers = async (req: Request, res: Response) => {
             targetInstituteId = loggedInInstId;
         }
 
-        // Fetch teachers by querying staffTable and left-joining teacherProfileTable & roles
-        const rawTeachers = await db
-            .select({
-                userId: usersTable.id,
-                firstName: usersTable.firstName,
-                lastName: usersTable.lastName,
-                email: usersTable.email,
-                phone: usersTable.phone,
-                gender: usersTable.gender,
-                isActive: usersTable.isActive,
+        const { page, limit, offset } = parsePaginationParams(req.query as Record<string, any>, {
+            defaultLimit: 15,
+            maxLimit: 100,
+            allowAll: true
+        });
 
-                staffId: staffTable.id,
-                employeeCode: staffTable.employeeCode,
-                designation: staffTable.designation,
-                department: staffTable.department,
-                joiningDate: staffTable.joiningDate,
-                salaryBasic: staffTable.salaryBasic,
-                bankDetails: staffTable.bankDetails,
+        const conditions = [
+            eq(staffTable.instituteId, targetInstituteId),
+            or(
+                sql`EXISTS (
+                    SELECT 1 FROM "userRoleTable" ur
+                    INNER JOIN "rolesTable" r ON r.id = ur."roleId"
+                    WHERE ur."userId" = ${usersTable.id} AND r.name = 'TEACHER'
+                )`,
+                isNotNull(teacherProfileTable.id),
+                ilike(staffTable.designation, "%Teacher%")
+            )!
+        ];
 
-                teacherProfileId: teacherProfileTable.id,
-                qualification: teacherProfileTable.qualification,
-                majorSubjects: teacherProfileTable.majorSubjects,
-                weeklyWorkloadLimit: teacherProfileTable.weeklyWorkloadLimit,
-                isClassTeacher: teacherProfileTable.isClassTeacher,
-                schoolName: instituteProfileTable.schoolName
-            })
-            .from(staffTable)
-            .innerJoin(usersTable, eq(staffTable.userId, usersTable.id))
-            .leftJoin(userRoleTable, eq(usersTable.id, userRoleTable.userId))
-            .leftJoin(rolesTable, eq(userRoleTable.roleId, rolesTable.id))
-            .leftJoin(teacherProfileTable, eq(staffTable.id, teacherProfileTable.staffId))
-            .leftJoin(instituteProfileTable, eq(staffTable.instituteId, instituteProfileTable.id))
-            .where(
-                and(
-                    eq(staffTable.instituteId, targetInstituteId),
-                    or(
-                        eq(rolesTable.name, "TEACHER"),
-                        isNotNull(teacherProfileTable.id),
-                        ilike(staffTable.designation, "%Teacher%")
-                    )
-                )
-            );
-
-        // Deduplicate staff records in case of multiple role mappings
-        const seenStaffIds = new Set<number>();
-        const teachers: any[] = [];
-        for (const t of rawTeachers) {
-            if (t.staffId && !seenStaffIds.has(t.staffId)) {
-                seenStaffIds.add(t.staffId);
-                teachers.push(t);
-            }
+        const statusFilter = String(req.query.status || "ALL").toUpperCase();
+        if (statusFilter === "ACTIVE") {
+            conditions.push(eq(usersTable.isActive, true));
+        } else if (statusFilter === "INACTIVE") {
+            conditions.push(eq(usersTable.isActive, false));
         }
 
+        const teacherType = String(req.query.type || "ALL").toUpperCase();
+        const isClassTeacherSql = sql`(
+            COALESCE(${teacherProfileTable.isClassTeacher}, false) = true
+            OR EXISTS (
+                SELECT 1 FROM "sectionsTable" s
+                WHERE s."classTeacherId" = ${staffTable.id}
+            )
+        )`;
+        if (teacherType === "CLASS_TEACHER") {
+            conditions.push(isClassTeacherSql);
+        } else if (teacherType === "SUBJECT_TEACHER") {
+            conditions.push(sql`NOT ${isClassTeacherSql}`);
+        }
+
+        const searchPattern = buildSafeIlikePattern(req.query.search);
+        if (searchPattern) {
+            conditions.push(
+                or(
+                    ilike(usersTable.firstName, searchPattern),
+                    ilike(usersTable.lastName, searchPattern),
+                    ilike(usersTable.email, searchPattern),
+                    ilike(usersTable.phone, searchPattern),
+                    ilike(staffTable.employeeCode, searchPattern),
+                    ilike(staffTable.designation, searchPattern),
+                    ilike(staffTable.department, searchPattern)
+                )!
+            );
+        }
+
+        const whereClause = and(...conditions);
+
+        const [[countRow], teachers] = await Promise.all([
+            db
+                .select({ count: sql<number>`COUNT(DISTINCT ${staffTable.id})::int` })
+                .from(staffTable)
+                .innerJoin(usersTable, eq(staffTable.userId, usersTable.id))
+                .leftJoin(teacherProfileTable, eq(staffTable.id, teacherProfileTable.staffId))
+                .where(whereClause),
+            db
+                .select({
+                    userId: usersTable.id,
+                    firstName: usersTable.firstName,
+                    lastName: usersTable.lastName,
+                    email: usersTable.email,
+                    phone: usersTable.phone,
+                    gender: usersTable.gender,
+                    isActive: usersTable.isActive,
+
+                    staffId: staffTable.id,
+                    employeeCode: staffTable.employeeCode,
+                    designation: staffTable.designation,
+                    department: staffTable.department,
+                    joiningDate: staffTable.joiningDate,
+                    salaryBasic: staffTable.salaryBasic,
+                    bankDetails: staffTable.bankDetails,
+
+                    teacherProfileId: teacherProfileTable.id,
+                    qualification: teacherProfileTable.qualification,
+                    majorSubjects: teacherProfileTable.majorSubjects,
+                    weeklyWorkloadLimit: teacherProfileTable.weeklyWorkloadLimit,
+                    isClassTeacher: teacherProfileTable.isClassTeacher,
+                    schoolName: instituteProfileTable.schoolName
+                })
+                .from(staffTable)
+                .innerJoin(usersTable, eq(staffTable.userId, usersTable.id))
+                .leftJoin(teacherProfileTable, eq(staffTable.id, teacherProfileTable.staffId))
+                .leftJoin(instituteProfileTable, eq(staffTable.instituteId, instituteProfileTable.id))
+                .where(whereClause)
+                .orderBy(asc(usersTable.firstName), asc(usersTable.lastName), asc(staffTable.id))
+                .limit(limit)
+                .offset(offset)
+        ]);
+
+        const total = Number(countRow?.count || 0);
         const staffIds = teachers.map((t) => t.staffId).filter(Boolean) as number[];
 
         let classTeacherAssignments: any[] = [];
@@ -185,7 +237,8 @@ export const getTeachers = async (req: Request, res: Response) => {
             success: true,
             message: "Teachers retrieved successfully",
             status: 200,
-            data: teachersWithAssignments
+            data: teachersWithAssignments,
+            pagination: buildPaginationMeta(total, page, limit)
         });
     } catch (error) {
         console.error("Error in getTeachers:", error);

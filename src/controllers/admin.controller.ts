@@ -1,11 +1,16 @@
 import type { Request, Response } from "express";
 import { db } from "../db";
 import { academicYearsTable, instituteProfileTable, rolesTable, userRoleTable, usersTable, studentsTable, parentsTable } from "../models";
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, isNull, or, sql } from "drizzle-orm";
 import type { BankDetails, TokenUser } from "../interface";
 import bcrypt from "bcrypt";
 import { staffTable, teacherProfileTable } from "../models/staff/staff.model";
 import { getLoggedInUserDetails } from "../services/auth.service";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 const createAcademicYear = async (req: Request, res: Response) => {
     try {
@@ -265,80 +270,149 @@ const getStaffByInstitute = async (req: Request, res: Response) => {
             });
         }
 
-        const staffMembers = await db
-            .select({
-                id: staffTable.id,
-                userId: staffTable.userId,
-                employeeCode: staffTable.employeeCode,
-                firstName: staffTable.firstName,
-                lastName: staffTable.lastName,
-                designation: staffTable.designation,
-                department: staffTable.department,
-                joiningDate: staffTable.joiningDate,
-                salaryBasic: staffTable.salaryBasic,
-                bankDetails: staffTable.bankDetails,
-                email: usersTable.email,
-                phone: usersTable.phone,
-                gender: usersTable.gender,
-                isActive: usersTable.isActive,
-                roleName: rolesTable.name
-            })
-            .from(staffTable)
-            .innerJoin(usersTable, eq(staffTable.userId, usersTable.id))
-            .leftJoin(userRoleTable, eq(usersTable.id, userRoleTable.userId))
-            .leftJoin(rolesTable, eq(userRoleTable.roleId, rolesTable.id))
-            .where(eq(staffTable.instituteId, targetInstituteId));
-
-        const existingUserIds = new Set(staffMembers.map((s) => s.userId));
-
-        // Also fetch any SCHOOL_ADMIN user accounts for this institute not present in staffTable
-        const schoolAdminUsers = await db
-            .select({
-                userId: usersTable.id,
-                firstName: usersTable.firstName,
-                lastName: usersTable.lastName,
-                email: usersTable.email,
-                phone: usersTable.phone,
-                gender: usersTable.gender,
-                isActive: usersTable.isActive,
-                roleName: rolesTable.name
-            })
-            .from(usersTable)
-            .innerJoin(userRoleTable, eq(usersTable.id, userRoleTable.userId))
-            .innerJoin(rolesTable, eq(userRoleTable.roleId, rolesTable.id))
-            .where(
-                and(
-                    eq(usersTable.instituteId, targetInstituteId),
-                    eq(rolesTable.name, "SCHOOL_ADMIN")
-                )
-            );
-
-        schoolAdminUsers.forEach((admin) => {
-            if (!existingUserIds.has(admin.userId)) {
-                staffMembers.push({
-                    id: 0,
-                    userId: admin.userId,
-                    employeeCode: `ADM-${admin.userId.substring(0, 8).toUpperCase()}`,
-                    firstName: admin.firstName || "School",
-                    lastName: admin.lastName || "Admin",
-                    designation: "School Administrator",
-                    department: "Administration",
-                    joiningDate: "",
-                    salaryBasic: "0",
-                    bankDetails: null,
-                    email: admin.email,
-                    phone: admin.phone || "N/A",
-                    gender: admin.gender || "OTHER",
-                    isActive: admin.isActive !== false,
-                    roleName: admin.roleName || "SCHOOL_ADMIN"
-                });
-            }
+        const { page, limit, offset } = parsePaginationParams(req.query as Record<string, any>, {
+            defaultLimit: 15,
+            maxLimit: 100,
+            allowAll: true
         });
+
+        const conditions = [
+            eq(usersTable.instituteId, targetInstituteId),
+            or(
+                sql`${staffTable.id} IS NOT NULL`,
+                sql`EXISTS (
+                    SELECT 1 FROM "userRoleTable" ur
+                    INNER JOIN "rolesTable" r ON r.id = ur."roleId"
+                    WHERE ur."userId" = ${usersTable.id} AND r.name = 'SCHOOL_ADMIN'
+                )`
+            )!
+        ];
+
+        const roleFilter = String(req.query.role || "ALL").toUpperCase();
+        if (roleFilter !== "ALL") {
+            conditions.push(
+                sql`EXISTS (
+                    SELECT 1 FROM "userRoleTable" ur
+                    INNER JOIN "rolesTable" r ON r.id = ur."roleId"
+                    WHERE ur."userId" = ${usersTable.id} AND UPPER(r.name) = ${roleFilter}
+                )`
+            );
+        }
+
+        const statusFilter = String(req.query.status || "ALL").toUpperCase();
+        if (statusFilter === "ACTIVE") {
+            conditions.push(eq(usersTable.isActive, true));
+        } else if (statusFilter === "INACTIVE") {
+            conditions.push(eq(usersTable.isActive, false));
+        }
+
+        const searchPattern = buildSafeIlikePattern(req.query.search);
+        if (searchPattern) {
+            conditions.push(
+                or(
+                    ilike(usersTable.firstName, searchPattern),
+                    ilike(usersTable.lastName, searchPattern),
+                    ilike(usersTable.email, searchPattern),
+                    ilike(usersTable.phone, searchPattern),
+                    ilike(staffTable.employeeCode, searchPattern),
+                    ilike(staffTable.designation, searchPattern),
+                    ilike(staffTable.department, searchPattern)
+                )!
+            );
+        }
+
+        const whereClause = and(...conditions);
+
+        const [[countRow], rows] = await Promise.all([
+            db
+                .select({ count: sql<number>`COUNT(DISTINCT ${usersTable.id})::int` })
+                .from(usersTable)
+                .leftJoin(staffTable, eq(staffTable.userId, usersTable.id))
+                .where(whereClause),
+            db
+                .select({
+                    id: staffTable.id,
+                    userId: usersTable.id,
+                    employeeCode: staffTable.employeeCode,
+                    staffFirstName: staffTable.firstName,
+                    staffLastName: staffTable.lastName,
+                    userFirstName: usersTable.firstName,
+                    userLastName: usersTable.lastName,
+                    designation: staffTable.designation,
+                    department: staffTable.department,
+                    joiningDate: staffTable.joiningDate,
+                    salaryBasic: staffTable.salaryBasic,
+                    bankDetails: staffTable.bankDetails,
+                    email: usersTable.email,
+                    phone: usersTable.phone,
+                    gender: usersTable.gender,
+                    isActive: usersTable.isActive,
+                    roleName: sql<string>`COALESCE(
+                        (
+                            SELECT r.name FROM "userRoleTable" ur
+                            INNER JOIN "rolesTable" r ON r.id = ur."roleId"
+                            WHERE ur."userId" = ${usersTable.id}
+                            ORDER BY CASE WHEN r.name = 'SCHOOL_ADMIN' THEN 0 ELSE 1 END, ur.id ASC
+                            LIMIT 1
+                        ),
+                        'STAFF'
+                    )`
+                })
+                .from(usersTable)
+                .leftJoin(staffTable, eq(staffTable.userId, usersTable.id))
+                .where(whereClause)
+                .orderBy(asc(usersTable.firstName), asc(usersTable.lastName), asc(usersTable.id))
+                .limit(limit)
+                .offset(offset)
+        ]);
+
+        const staffMembers = rows.map((row) => {
+            const hasStaffRecord = row.id !== null && row.id !== undefined;
+            if (hasStaffRecord) {
+                return {
+                    id: row.id as number,
+                    userId: row.userId,
+                    employeeCode: row.employeeCode,
+                    firstName: row.staffFirstName || row.userFirstName || "Staff",
+                    lastName: row.staffLastName || row.userLastName || "",
+                    designation: row.designation,
+                    department: row.department,
+                    joiningDate: row.joiningDate,
+                    salaryBasic: row.salaryBasic,
+                    bankDetails: row.bankDetails,
+                    email: row.email,
+                    phone: row.phone,
+                    gender: row.gender,
+                    isActive: row.isActive,
+                    roleName: row.roleName
+                };
+            }
+            return {
+                id: 0,
+                userId: row.userId,
+                employeeCode: `ADM-${row.userId.substring(0, 8).toUpperCase()}`,
+                firstName: row.userFirstName || "School",
+                lastName: row.userLastName || "Admin",
+                designation: "School Administrator",
+                department: "Administration",
+                joiningDate: "",
+                salaryBasic: "0",
+                bankDetails: null,
+                email: row.email,
+                phone: row.phone || "N/A",
+                gender: row.gender || "OTHER",
+                isActive: row.isActive !== false,
+                roleName: row.roleName || "SCHOOL_ADMIN"
+            };
+        });
+
+        const total = Number(countRow?.count || 0);
 
         return res.status(200).json({
             message: "Staff members fetched successfully",
             status: 200,
             data: staffMembers,
+            pagination: buildPaginationMeta(total, page, limit)
         });
 
     } catch (error) {
@@ -673,69 +747,119 @@ const getAllSchoolAdmins = async (req: Request, res: Response) => {
             return res.status(404).json({ message: "SCHOOL_ADMIN role not found", status: 404 });
         }
 
-        const schoolAdmins = await db
+        const q = req.query as Record<string, any>;
+        const { page, limit, offset } = parsePaginationParams(q, {
+            defaultLimit: 15,
+            maxLimit: 100,
+            allowAll: true
+        });
+
+        const conditions: any[] = [];
+        const statusFilter = q.status ? String(q.status).toUpperCase() : "ALL";
+        if (statusFilter !== "ALL") {
+            conditions.push(eq(instituteProfileTable.status, statusFilter as any));
+        }
+
+        const searchPattern = buildSafeIlikePattern(q.search);
+        if (searchPattern) {
+            conditions.push(
+                or(
+                    ilike(instituteProfileTable.schoolName, searchPattern),
+                    ilike(instituteProfileTable.slug, searchPattern),
+                    ilike(instituteProfileTable.affiliationNumber, searchPattern),
+                    sql`EXISTS (
+                        SELECT 1 FROM "users" u
+                        INNER JOIN "userRoleTable" ur ON ur."userId" = u.id
+                        WHERE u."instituteId" = ${instituteProfileTable.id}
+                          AND ur."roleId" = ${schoolAdminRole.id}
+                          AND (
+                              u.firstname ILIKE ${searchPattern}
+                              OR u.lastname ILIKE ${searchPattern}
+                              OR u.email ILIKE ${searchPattern}
+                              OR u.phone ILIKE ${searchPattern}
+                          )
+                    )`
+                )!
+            );
+        }
+
+        const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+        const [[countRow], pagedSchools] = await Promise.all([
+            db
+                .select({ count: sql<number>`count(*)::int` })
+                .from(instituteProfileTable)
+                .where(whereClause),
+            db
+                .select({
+                    schoolId: instituteProfileTable.id,
+                    schoolName: instituteProfileTable.schoolName,
+                    schoolSlug: instituteProfileTable.slug,
+                    schoolStatus: instituteProfileTable.status,
+                    schoolInfo: instituteProfileTable.contactInfo,
+                    affiliationNumber: instituteProfileTable.affiliationNumber
+                })
+                .from(instituteProfileTable)
+                .where(whereClause)
+                .orderBy(asc(instituteProfileTable.schoolName), asc(instituteProfileTable.id))
+                .limit(limit)
+                .offset(offset)
+        ]);
+
+        const total = Number(countRow?.count || 0);
+        if (pagedSchools.length === 0) {
+            return res.status(200).json({
+                message: "School admins fetched successfully",
+                data: [],
+                pagination: buildPaginationMeta(total, page, limit),
+                status: 200
+            });
+        }
+
+        const schoolIds = pagedSchools.map((s) => s.schoolId);
+        const adminRows = await db
             .select({
+                schoolId: usersTable.instituteId,
                 userId: usersTable.id,
                 firstName: usersTable.firstName,
                 lastName: usersTable.lastName,
                 email: usersTable.email,
                 phone: usersTable.phone,
                 isActive: usersTable.isActive,
-                schoolId: instituteProfileTable.id,
-                schoolInfo: instituteProfileTable.contactInfo,
-                schoolName: instituteProfileTable.schoolName,
-                affiliationNumber: instituteProfileTable.affiliationNumber,
-                schoolSlug: instituteProfileTable.slug,
-                schoolStatus: instituteProfileTable.status,
-                assignedAt: userRoleTable.assignedAt,
+                assignedAt: userRoleTable.assignedAt
             })
-            .from(instituteProfileTable)
-            .leftJoin(userRoleTable, eq(userRoleTable.roleId, schoolAdminRole.id)) // ← only SCHOOL_ADMIN role rows
-            .leftJoin(usersTable,
+            .from(usersTable)
+            .innerJoin(userRoleTable, eq(userRoleTable.userId, usersTable.id))
+            .where(
                 and(
-                    eq(userRoleTable.userId, usersTable.id),
-                    eq(usersTable.instituteId, instituteProfileTable.id) // ← admin must belong to THIS school
+                    eq(userRoleTable.roleId, schoolAdminRole.id),
+                    sql`${usersTable.instituteId} = ANY(${sql`ARRAY[${sql.join(schoolIds.map((id) => sql`${id}`), sql`, `)}]::int[]`})`
                 )
             );
 
-        if (schoolAdmins.length === 0) {
-            return res.status(404).json({ message: "No school admins found", status: 404 });
+        const adminsBySchool: Record<number, any[]> = {};
+        for (const row of adminRows) {
+            if (!adminsBySchool[row.schoolId]) adminsBySchool[row.schoolId] = [];
+            adminsBySchool[row.schoolId]!.push({
+                userId: row.userId,
+                firstName: row.firstName,
+                lastName: row.lastName,
+                email: row.email,
+                phone: row.phone,
+                isActive: row.isActive,
+                assignedAt: row.assignedAt
+            });
         }
 
-        // Group by school
-        const grouped = schoolAdmins.reduce((acc, row) => {
-            const key = row.schoolId;
-            if (!acc[key]) {
-                acc[key] = {
-                    schoolId: row.schoolId,
-                    schoolName: row.schoolName,
-                    schoolSlug: row.schoolSlug,
-                    schoolStatus: row.schoolStatus,
-                    schoolInfo: row.schoolInfo,
-                    affiliationNumber: row.affiliationNumber,
-                    admins: []
-                };
-            }
-
-            // Only push if an actual admin exists for this school
-            if (row.userId) {
-                acc[key].admins.push({
-                    userId: row.userId,
-                    firstName: row.firstName,
-                    lastName: row.lastName,
-                    email: row.email,
-                    phone: row.phone,
-                    isActive: row.isActive,
-                    assignedAt: row.assignedAt,
-                });
-            }
-
-            return acc;
-        }, {} as Record<number, any>);
+        const grouped = pagedSchools.map((s) => ({
+            ...s,
+            admins: adminsBySchool[s.schoolId] || []
+        }));
 
         return res.status(200).json({
             message: "School admins fetched successfully",
-            data: Object.values(grouped),
+            data: grouped,
+            pagination: buildPaginationMeta(total, page, limit),
             status: 200
         });
 
@@ -835,64 +959,112 @@ const getUnifiedSchoolDirectory = async (req: Request, res: Response) => {
             });
         }
 
-        // 1. Fetch all users from usersTable for targetInstituteId with role and optional staff/student links
-        const allUsersList = await db
-            .select({
-                userId: usersTable.id,
-                firstName: usersTable.firstName,
-                lastName: usersTable.lastName,
-                email: usersTable.email,
-                phone: usersTable.phone,
-                isActive: usersTable.isActive,
-                roleName: rolesTable.name,
-                
-                // Staff details
-                staffId: staffTable.id,
-                employeeCode: staffTable.employeeCode,
-                designation: staffTable.designation,
-
-                // Student details
-                studentId: studentsTable.id,
-                admissionNo: studentsTable.admissionNo,
-                rollNo: studentsTable.rollNo,
-                studentStatus: studentsTable.status,
-            })
-            .from(usersTable)
-            .leftJoin(userRoleTable, eq(userRoleTable.userId, usersTable.id))
-            .leftJoin(rolesTable, eq(rolesTable.id, userRoleTable.roleId))
-            .leftJoin(staffTable, eq(staffTable.userId, usersTable.id))
-            .leftJoin(studentsTable, eq(studentsTable.userId, usersTable.id))
-            .where(eq(usersTable.instituteId, targetInstituteId));
-
-        // Group by userId to handle any potential multi-role duplicates
-        const userMap = new Map<string, any>();
-        allUsersList.forEach((u) => {
-            if (userMap.has(u.userId)) {
-                const existing = userMap.get(u.userId);
-                if (u.roleName && !existing.roleNames.includes(u.roleName)) {
-                    existing.roleNames.push(u.roleName);
-                }
-                return;
-            }
-            userMap.set(u.userId, {
-                ...u,
-                roleNames: u.roleName ? [u.roleName] : []
-            });
+        const { page, limit, offset } = parsePaginationParams(req.query as Record<string, any>, {
+            defaultLimit: 15,
+            maxLimit: 100,
+            allowAll: true
         });
 
-        // 3. Build unified list
-        const unifiedUsers: any[] = [];
+        const conditions = [
+            eq(usersTable.instituteId, targetInstituteId),
+            or(isNull(studentsTable.id), eq(studentsTable.status, "ACTIVE"))!,
+            sql`NOT EXISTS (
+                SELECT 1 FROM "userRoleTable" ur
+                INNER JOIN "rolesTable" r ON r.id = ur."roleId"
+                WHERE ur."userId" = ${usersTable.id} AND r.name = 'SUPER_ADMIN'
+            )`
+        ];
 
-        userMap.forEach((u) => {
-            const primaryRole = u.roleNames[0] || "USER";
+        const roleFilter = String(req.query.role || "ALL").toUpperCase();
+        if (roleFilter === "STUDENT") {
+            conditions.push(sql`${studentsTable.id} IS NOT NULL`);
+        } else if (roleFilter === "STAFF") {
+            conditions.push(sql`${staffTable.id} IS NOT NULL`);
+        } else if (roleFilter !== "ALL") {
+            conditions.push(
+                sql`EXISTS (
+                    SELECT 1 FROM "userRoleTable" ur
+                    INNER JOIN "rolesTable" r ON r.id = ur."roleId"
+                    WHERE ur."userId" = ${usersTable.id} AND UPPER(r.name) = ${roleFilter}
+                )`
+            );
+        }
 
-            // Student Case
+        const statusFilter = String(req.query.status || "ALL").toUpperCase();
+        if (statusFilter === "ACTIVE") {
+            conditions.push(eq(usersTable.isActive, true));
+        } else if (statusFilter === "INACTIVE") {
+            conditions.push(eq(usersTable.isActive, false));
+        }
+
+        const searchPattern = buildSafeIlikePattern(req.query.search);
+        if (searchPattern) {
+            conditions.push(
+                or(
+                    ilike(usersTable.firstName, searchPattern),
+                    ilike(usersTable.lastName, searchPattern),
+                    ilike(usersTable.email, searchPattern),
+                    ilike(usersTable.phone, searchPattern),
+                    ilike(staffTable.employeeCode, searchPattern),
+                    ilike(staffTable.designation, searchPattern),
+                    sql`CAST(${studentsTable.admissionNo} AS TEXT) ILIKE ${searchPattern}`,
+                    sql`EXISTS (
+                        SELECT 1 FROM "userRoleTable" ur
+                        INNER JOIN "rolesTable" r ON r.id = ur."roleId"
+                        WHERE ur."userId" = ${usersTable.id} AND r.name ILIKE ${searchPattern}
+                    )`
+                )!
+            );
+        }
+
+        const whereClause = and(...conditions);
+
+        const [[countRow], rows] = await Promise.all([
+            db
+                .select({ count: sql<number>`COUNT(DISTINCT ${usersTable.id})::int` })
+                .from(usersTable)
+                .leftJoin(staffTable, eq(staffTable.userId, usersTable.id))
+                .leftJoin(studentsTable, eq(studentsTable.userId, usersTable.id))
+                .where(whereClause),
+            db
+                .select({
+                    userId: usersTable.id,
+                    firstName: usersTable.firstName,
+                    lastName: usersTable.lastName,
+                    email: usersTable.email,
+                    phone: usersTable.phone,
+                    isActive: usersTable.isActive,
+                    roleName: sql<string>`COALESCE(
+                        (
+                            SELECT r.name FROM "userRoleTable" ur
+                            INNER JOIN "rolesTable" r ON r.id = ur."roleId"
+                            WHERE ur."userId" = ${usersTable.id}
+                            ORDER BY ur.id ASC
+                            LIMIT 1
+                        ),
+                        'USER'
+                    )`,
+                    staffId: staffTable.id,
+                    employeeCode: staffTable.employeeCode,
+                    designation: staffTable.designation,
+                    studentId: studentsTable.id,
+                    admissionNo: studentsTable.admissionNo,
+                    rollNo: studentsTable.rollNo,
+                    studentStatus: studentsTable.status
+                })
+                .from(usersTable)
+                .leftJoin(staffTable, eq(staffTable.userId, usersTable.id))
+                .leftJoin(studentsTable, eq(studentsTable.userId, usersTable.id))
+                .where(whereClause)
+                .orderBy(asc(usersTable.firstName), asc(usersTable.lastName), asc(usersTable.id))
+                .limit(limit)
+                .offset(offset)
+        ]);
+
+        const unifiedUsers: any[] = rows.map((u) => {
+            const primaryRole = u.roleName || "USER";
             if (u.studentId) {
-                // Keep only ACTIVE status students as per previous requirements
-                if (u.studentStatus !== 'ACTIVE') {
-                    return;
-                }
-                unifiedUsers.push({
+                return {
                     id: u.studentId + 20000,
                     userId: u.userId,
                     firstName: u.firstName || "Student",
@@ -903,11 +1075,10 @@ const getUnifiedSchoolDirectory = async (req: Request, res: Response) => {
                     phone: u.phone || "N/A",
                     roleName: "STUDENT",
                     isActive: u.isActive !== false
-                });
+                };
             }
-            // Staff Case
-            else if (u.staffId) {
-                unifiedUsers.push({
+            if (u.staffId) {
+                return {
                     id: u.staffId,
                     userId: u.userId,
                     firstName: u.firstName || "Staff",
@@ -918,63 +1089,29 @@ const getUnifiedSchoolDirectory = async (req: Request, res: Response) => {
                     phone: u.phone || "N/A",
                     roleName: primaryRole,
                     isActive: u.isActive !== false
-                });
+                };
             }
-            // Other System users (e.g. SCHOOL_ADMIN, RECEPTIONIST, etc.)
-            else {
-                // Ignore SUPER_ADMIN from school local directory
-                if (primaryRole === "SUPER_ADMIN") {
-                    return;
-                }
-                unifiedUsers.push({
-                    id: u.userId, // UUID is unique and works perfectly as React key
-                    userId: u.userId,
-                    firstName: u.firstName || "User",
-                    lastName: u.lastName || "Member",
-                    employeeCode: `ADM-${u.userId.substring(0, 8).toUpperCase()}`,
-                    designation: primaryRole === "SCHOOL_ADMIN" ? "School Administrator" : (primaryRole || "User"),
-                    email: u.email,
-                    phone: u.phone || "N/A",
-                    roleName: primaryRole,
-                    isActive: u.isActive !== false
-                });
-            }
+            return {
+                id: u.userId,
+                userId: u.userId,
+                firstName: u.firstName || "User",
+                lastName: u.lastName || "Member",
+                employeeCode: `ADM-${u.userId.substring(0, 8).toUpperCase()}`,
+                designation: primaryRole === "SCHOOL_ADMIN" ? "School Administrator" : primaryRole,
+                email: u.email,
+                phone: u.phone || "N/A",
+                roleName: primaryRole,
+                isActive: u.isActive !== false
+            };
         });
 
-        // Map Parents from parentsTable ONLY if explicitly requested via includeParents=true
-        if (req.query.includeParents === "true") {
-            const parentsList = await db
-                .select({
-                    id: parentsTable.id,
-                    fatherName: parentsTable.fatherName,
-                    motherName: parentsTable.motherName,
-                    primaryPhone: parentsTable.primaryPhone,
-                    fatherEmail: parentsTable.fatherEmail,
-                    studentId: parentsTable.studentId,
-                })
-                .from(parentsTable)
-                .where(eq(parentsTable.instituteId, targetInstituteId));
-
-            parentsList.forEach((p) => {
-                unifiedUsers.push({
-                    id: p.id + 40000,
-                    userId: null,
-                    firstName: "Parent of",
-                    lastName: p.fatherName || p.motherName || "Student",
-                    employeeCode: `PAR-${p.id}`,
-                    designation: "Parent / Guardian",
-                    email: p.fatherEmail || `parent.${p.id}@school.com`,
-                    phone: p.primaryPhone || "N/A",
-                    roleName: "PARENT",
-                    isActive: true
-                });
-            });
-        }
+        const total = Number(countRow?.count || 0);
 
         return res.status(200).json({
             success: true,
             message: "Unified directory retrieved successfully",
             data: unifiedUsers,
+            pagination: buildPaginationMeta(total, page, limit),
             status: 200
         });
 

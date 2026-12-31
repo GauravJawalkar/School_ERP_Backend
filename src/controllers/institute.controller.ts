@@ -1,7 +1,7 @@
 import type { Request, Response } from "express"
 import { db } from "../db";
 import { academicYearsTable, classesTable, classSubjectsTable, feeStructuresTable, feeHeadsTable, instituteProfileTable, rolesTable, sectionsTable, staffTable, studentsTable, subjectAllocationsTable, subjectsTable, teacherProfileTable, userRoleTable, usersTable, subscriptionPlansTable, subscriptionPricesTable, instituteSubscriptionsTable, subscriptionPaymentsTable } from "../models";
-import { and, countDistinct, desc, eq, ne, or, sql } from "drizzle-orm";
+import { and, asc, countDistinct, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
 import { uploadImageToCloudinary } from "../helpers/uploadToCloudinary";
 import bcrypt from "bcrypt";
 import type { TokenUser } from "../interface";
@@ -9,6 +9,12 @@ import { getLoggedInUserDetails } from "../services/auth.service";
 import { slugify } from "../helpers/slugifyDeslugify";
 import { sendAdminWelcomeEmail } from "../helpers/firstTimeLoginEmail";
 import { invalidateUserStatusCache } from "../helpers/userStatusCache";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    MAX_LOOKUP_LIMIT,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 const createSchool = async (req: Request, res: Response) => {
     try {
@@ -608,6 +614,40 @@ const getAllSchools = async (req: Request, res: Response) => {
             return res.status(401).json({ message: "Unauthorized User", status: 401 })
         }
 
+        const q = req.query as Record<string, any>;
+        const explicitPaging = q.page !== undefined || q.limit !== undefined;
+        const { page, limit, offset } = explicitPaging
+            ? parsePaginationParams(q, { defaultLimit: 15, maxLimit: 100, allowAll: true })
+            : { page: 1, limit: MAX_LOOKUP_LIMIT, offset: 0 };
+
+        const conditions: any[] = [];
+        const statusFilter = q.status ? String(q.status).toUpperCase() : "ALL";
+        if (statusFilter === "SUB_ATTENTION") {
+            conditions.push(
+                sql`(
+                    ${instituteSubscriptionsTable.id} IS NULL
+                    OR UPPER(COALESCE(${instituteSubscriptionsTable.status}::text, '')) IN ('PAST_DUE', 'UNPAID', 'EXPIRED', 'CANCELED', '')
+                    OR ${instituteSubscriptionsTable.endDate} <= (NOW() + INTERVAL '14 days')
+                )`
+            );
+        } else if (statusFilter !== "ALL") {
+            conditions.push(eq(instituteProfileTable.status, statusFilter as any));
+        }
+
+        const searchPattern = buildSafeIlikePattern(q.search);
+        if (searchPattern) {
+            conditions.push(
+                or(
+                    ilike(instituteProfileTable.schoolName, searchPattern),
+                    ilike(instituteProfileTable.slug, searchPattern),
+                    ilike(instituteProfileTable.affiliationNumber, searchPattern),
+                    sql`COALESCE(${instituteProfileTable.contactInfo}::text, '') ILIKE ${searchPattern}`
+                )!
+            );
+        }
+
+        const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
         const latestSubQuery = db
             .select({
                 instituteId: instituteSubscriptionsTable.instituteId,
@@ -617,53 +657,66 @@ const getAllSchools = async (req: Request, res: Response) => {
             .groupBy(instituteSubscriptionsTable.instituteId)
             .as('latest_sub_query');
 
-        const getAllSchools = await db
-            .select({
-                // Institute fields
-                schoolId: instituteProfileTable.id,
-                schoolName: instituteProfileTable.schoolName,
-                schoolSlug: instituteProfileTable.slug,
-                affiliationNumber: instituteProfileTable.affiliationNumber,
-                schoolStatus: instituteProfileTable.status,
-                address: instituteProfileTable.address,
-                schoolInfo: instituteProfileTable.contactInfo,
-                createdAt: instituteProfileTable.createdAt,
-                // Counts
-                totalStudents: countDistinct(studentsTable.id),
-                totalStaff: countDistinct(staffTable.id),
-                // Subscription details
-                planName: subscriptionPlansTable.name,
-                planSlug: subscriptionPlansTable.slug,
-                planPrice: subscriptionPricesTable.amount,
-                planCurrency: subscriptionPricesTable.currency,
-                maxStudents: subscriptionPlansTable.maxStudents,
-                maxStaff: subscriptionPlansTable.maxStaff,
-                billingCycle: subscriptionPricesTable.billingPeriod,
-                subscriptionStatus: instituteSubscriptionsTable.status,
-                subscriptionStartDate: instituteSubscriptionsTable.startDate,
-                renewalDate: instituteSubscriptionsTable.endDate,
-                trialEndDate: instituteSubscriptionsTable.trialEndDate,
-                cancelAtPeriodEnd: instituteSubscriptionsTable.cancelAtPeriodEnd,
-            })
-            .from(instituteProfileTable)
-            .leftJoin(studentsTable, eq(studentsTable.instituteId, instituteProfileTable.id))
-            .leftJoin(staffTable, eq(staffTable.instituteId, instituteProfileTable.id))
-            .leftJoin(latestSubQuery, eq(latestSubQuery.instituteId, instituteProfileTable.id))
-            .leftJoin(instituteSubscriptionsTable, eq(instituteSubscriptionsTable.id, latestSubQuery.latestSubId))
-            .leftJoin(subscriptionPlansTable, eq(instituteSubscriptionsTable.planId, subscriptionPlansTable.id))
-            .leftJoin(subscriptionPricesTable, eq(instituteSubscriptionsTable.priceId, subscriptionPricesTable.id))
-            .groupBy(
-                instituteProfileTable.id,
-                instituteSubscriptionsTable.id,
-                subscriptionPlansTable.id,
-                subscriptionPricesTable.id
-            );
+        const [[countRow], getAllSchools] = await Promise.all([
+            db
+                .select({ count: sql<number>`count(*)::int` })
+                .from(instituteProfileTable)
+                .where(whereClause),
+            db
+                .select({
+                    // Institute fields
+                    schoolId: instituteProfileTable.id,
+                    schoolName: instituteProfileTable.schoolName,
+                    schoolSlug: instituteProfileTable.slug,
+                    affiliationNumber: instituteProfileTable.affiliationNumber,
+                    schoolStatus: instituteProfileTable.status,
+                    address: instituteProfileTable.address,
+                    schoolInfo: instituteProfileTable.contactInfo,
+                    createdAt: instituteProfileTable.createdAt,
+                    // Counts
+                    totalStudents: countDistinct(studentsTable.id),
+                    totalStaff: countDistinct(staffTable.id),
+                    // Subscription details
+                    planName: subscriptionPlansTable.name,
+                    planSlug: subscriptionPlansTable.slug,
+                    planPrice: subscriptionPricesTable.amount,
+                    planCurrency: subscriptionPricesTable.currency,
+                    maxStudents: subscriptionPlansTable.maxStudents,
+                    maxStaff: subscriptionPlansTable.maxStaff,
+                    billingCycle: subscriptionPricesTable.billingPeriod,
+                    subscriptionStatus: instituteSubscriptionsTable.status,
+                    subscriptionStartDate: instituteSubscriptionsTable.startDate,
+                    renewalDate: instituteSubscriptionsTable.endDate,
+                    trialEndDate: instituteSubscriptionsTable.trialEndDate,
+                    cancelAtPeriodEnd: instituteSubscriptionsTable.cancelAtPeriodEnd,
+                })
+                .from(instituteProfileTable)
+                .leftJoin(studentsTable, eq(studentsTable.instituteId, instituteProfileTable.id))
+                .leftJoin(staffTable, eq(staffTable.instituteId, instituteProfileTable.id))
+                .leftJoin(latestSubQuery, eq(latestSubQuery.instituteId, instituteProfileTable.id))
+                .leftJoin(instituteSubscriptionsTable, eq(instituteSubscriptionsTable.id, latestSubQuery.latestSubId))
+                .leftJoin(subscriptionPlansTable, eq(instituteSubscriptionsTable.planId, subscriptionPlansTable.id))
+                .leftJoin(subscriptionPricesTable, eq(instituteSubscriptionsTable.priceId, subscriptionPricesTable.id))
+                .where(whereClause)
+                .groupBy(
+                    instituteProfileTable.id,
+                    instituteSubscriptionsTable.id,
+                    subscriptionPlansTable.id,
+                    subscriptionPricesTable.id
+                )
+                .orderBy(asc(instituteProfileTable.schoolName), asc(instituteProfileTable.id))
+                .limit(limit)
+                .offset(offset)
+        ]);
 
-        if (getAllSchools?.length === 0) {
-            return res.status(200).json({ message: "No Schools Found", data: getAllSchools, status: 200 })
-        }
+        const total = Number(countRow?.count || 0);
 
-        return res.status(200).json({ message: "Fetched All Schools", data: getAllSchools, status: 200 })
+        return res.status(200).json({
+            message: getAllSchools.length === 0 ? "No Schools Found" : "Fetched All Schools",
+            data: getAllSchools,
+            pagination: buildPaginationMeta(total, page, limit),
+            status: 200
+        });
 
 
     } catch (error) {

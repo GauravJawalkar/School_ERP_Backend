@@ -7,12 +7,17 @@ import {
     subscriptionPaymentsTable,
     instituteProfileTable
 } from "../models";
-import { eq, and, desc, asc, or } from "drizzle-orm";
+import { eq, and, desc, asc, or, ilike, sql } from "drizzle-orm";
 import { SUBSCRIPTION_MODULES } from "../constants/subscriptionModules.constants";
 import crypto from "crypto";
 import nodemailer from "nodemailer";
 import type { ContactInfo } from "../interface";
 import { getBillingAlertTemplate } from "../helpers/billingEmailTemplate";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 // Helper to validate modules
 const validateModules = (modules: any): boolean => {
@@ -403,24 +408,61 @@ export const getInstituteSubscriptionStatus = async (req: Request, res: Response
 // 6. Get All Subscriptions
 export const getAllSubscriptions = async (req: Request, res: Response) => {
     try {
-        const subs = await db
-            .select({
-                contractId: instituteSubscriptionsTable.id,
-                instituteId: instituteSubscriptionsTable.instituteId,
-                schoolName: instituteProfileTable.schoolName,
-                schoolSlug: instituteProfileTable.slug,
-                tierName: subscriptionPlansTable.name,
-                billingCycle: subscriptionPricesTable.billingPeriod,
-                price: subscriptionPricesTable.amount,
-                billingStatus: instituteSubscriptionsTable.status,
-                startDate: instituteSubscriptionsTable.startDate,
-                renewalDate: instituteSubscriptionsTable.endDate,
-            })
-            .from(instituteSubscriptionsTable)
-            .innerJoin(subscriptionPlansTable, eq(instituteSubscriptionsTable.planId, subscriptionPlansTable.id))
-            .innerJoin(instituteProfileTable, eq(instituteSubscriptionsTable.instituteId, instituteProfileTable.id))
-            .innerJoin(subscriptionPricesTable, eq(instituteSubscriptionsTable.priceId, subscriptionPricesTable.id))
-            .orderBy(desc(instituteSubscriptionsTable.createdAt));
+        const q = req.query as Record<string, any>;
+        const { page, limit, offset } = parsePaginationParams(q, {
+            defaultLimit: 15,
+            maxLimit: 100,
+            allowAll: true
+        });
+
+        const conditions: any[] = [];
+        const statusFilter = q.status ? String(q.status).toUpperCase() : "ALL";
+        if (statusFilter !== "ALL") {
+            conditions.push(eq(instituteSubscriptionsTable.status, statusFilter as any));
+        }
+
+        const searchPattern = buildSafeIlikePattern(q.search);
+        if (searchPattern) {
+            conditions.push(
+                or(
+                    ilike(instituteProfileTable.schoolName, searchPattern),
+                    ilike(instituteProfileTable.slug, searchPattern),
+                    ilike(subscriptionPlansTable.name, searchPattern)
+                )!
+            );
+        }
+
+        const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+        const [[countRow], subs] = await Promise.all([
+            db
+                .select({ count: sql<number>`count(*)::int` })
+                .from(instituteSubscriptionsTable)
+                .innerJoin(subscriptionPlansTable, eq(instituteSubscriptionsTable.planId, subscriptionPlansTable.id))
+                .innerJoin(instituteProfileTable, eq(instituteSubscriptionsTable.instituteId, instituteProfileTable.id))
+                .where(whereClause),
+            db
+                .select({
+                    contractId: instituteSubscriptionsTable.id,
+                    instituteId: instituteSubscriptionsTable.instituteId,
+                    schoolName: instituteProfileTable.schoolName,
+                    schoolSlug: instituteProfileTable.slug,
+                    tierName: subscriptionPlansTable.name,
+                    billingCycle: subscriptionPricesTable.billingPeriod,
+                    price: subscriptionPricesTable.amount,
+                    billingStatus: instituteSubscriptionsTable.status,
+                    startDate: instituteSubscriptionsTable.startDate,
+                    renewalDate: instituteSubscriptionsTable.endDate,
+                })
+                .from(instituteSubscriptionsTable)
+                .innerJoin(subscriptionPlansTable, eq(instituteSubscriptionsTable.planId, subscriptionPlansTable.id))
+                .innerJoin(instituteProfileTable, eq(instituteSubscriptionsTable.instituteId, instituteProfileTable.id))
+                .innerJoin(subscriptionPricesTable, eq(instituteSubscriptionsTable.priceId, subscriptionPricesTable.id))
+                .where(whereClause)
+                .orderBy(desc(instituteSubscriptionsTable.createdAt), desc(instituteSubscriptionsTable.id))
+                .limit(limit)
+                .offset(offset)
+        ]);
 
         const formattedSubs = subs.map(sub => ({
             ...sub,
@@ -428,11 +470,14 @@ export const getAllSubscriptions = async (req: Request, res: Response) => {
             price: parseFloat(sub.price)
         }));
 
+        const total = Number(countRow?.count || 0);
+
         return res.status(200).json({
             status: 200,
             success: true,
             message: "Fetched all subscriptions",
-            data: formattedSubs
+            data: formattedSubs,
+            pagination: buildPaginationMeta(total, page, limit)
         });
     } catch (error: any) {
         console.error("Error fetching all subscriptions:", error);
@@ -590,22 +635,77 @@ export const deletePlan = async (req: Request, res: Response) => {
 // 10. Get All Billing Transactions/Payments
 export const getAllTransactions = async (req: Request, res: Response) => {
     try {
-        const payments = await db
-            .select({
-                id: subscriptionPaymentsTable.id,
-                invoiceId: subscriptionPaymentsTable.invoiceNumber,
-                gatewayTxId: subscriptionPaymentsTable.gatewayTransactionId,
-                schoolName: instituteProfileTable.schoolName,
-                schoolSlug: instituteProfileTable.slug,
-                amount: subscriptionPaymentsTable.amount,
-                paymentMethod: subscriptionPaymentsTable.paymentGateway,
-                status: subscriptionPaymentsTable.status,
-                invoiceDate: subscriptionPaymentsTable.createdAt,
-                dueDate: subscriptionPaymentsTable.dueDate,
-            })
-            .from(subscriptionPaymentsTable)
-            .innerJoin(instituteProfileTable, eq(subscriptionPaymentsTable.instituteId, instituteProfileTable.id))
-            .orderBy(desc(subscriptionPaymentsTable.createdAt));
+        const q = req.query as Record<string, any>;
+        const { page, limit, offset } = parsePaginationParams(q, {
+            defaultLimit: 15,
+            maxLimit: 100,
+            allowAll: true
+        });
+
+        const conditions: any[] = [];
+        const statusFilter = q.status ? String(q.status).toUpperCase() : "ALL";
+        if (statusFilter === "PAID" || statusFilter === "SUCCESS") {
+            conditions.push(eq(subscriptionPaymentsTable.status, "SUCCESS"));
+        } else if (statusFilter === "UNPAID") {
+            conditions.push(
+                or(
+                    eq(subscriptionPaymentsTable.status, "PENDING"),
+                    eq(subscriptionPaymentsTable.status, "UNPAID"),
+                    eq(subscriptionPaymentsTable.status, "OVERDUE")
+                )!
+            );
+        } else if (statusFilter !== "ALL") {
+            conditions.push(eq(subscriptionPaymentsTable.status, statusFilter as any));
+        }
+
+        if (q.method && String(q.method).toUpperCase() !== "ALL") {
+            conditions.push(eq(subscriptionPaymentsTable.paymentGateway, String(q.method).toUpperCase()));
+        }
+
+        if (q.year && /^\d{4}$/.test(String(q.year))) {
+            conditions.push(sql`EXTRACT(YEAR FROM ${subscriptionPaymentsTable.createdAt})::int = ${Number(q.year)}`);
+        }
+
+        const searchPattern = buildSafeIlikePattern(q.search);
+        if (searchPattern) {
+            conditions.push(
+                or(
+                    ilike(subscriptionPaymentsTable.invoiceNumber, searchPattern),
+                    ilike(subscriptionPaymentsTable.gatewayTransactionId, searchPattern),
+                    ilike(instituteProfileTable.schoolName, searchPattern),
+                    ilike(instituteProfileTable.slug, searchPattern)
+                )!
+            );
+        }
+
+        const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+        const [[countRow], payments] = await Promise.all([
+            db
+                .select({ count: sql<number>`count(*)::int` })
+                .from(subscriptionPaymentsTable)
+                .innerJoin(instituteProfileTable, eq(subscriptionPaymentsTable.instituteId, instituteProfileTable.id))
+                .where(whereClause),
+            db
+                .select({
+                    id: subscriptionPaymentsTable.id,
+                    invoiceId: subscriptionPaymentsTable.invoiceNumber,
+                    gatewayTxId: subscriptionPaymentsTable.gatewayTransactionId,
+                    schoolName: instituteProfileTable.schoolName,
+                    schoolSlug: instituteProfileTable.slug,
+                    amount: subscriptionPaymentsTable.amount,
+                    paymentMethod: subscriptionPaymentsTable.paymentGateway,
+                    status: subscriptionPaymentsTable.status,
+                    invoiceDate: subscriptionPaymentsTable.createdAt,
+                    dueDate: subscriptionPaymentsTable.dueDate,
+                })
+                .from(subscriptionPaymentsTable)
+                .innerJoin(instituteProfileTable, eq(subscriptionPaymentsTable.instituteId, instituteProfileTable.id))
+                .where(whereClause)
+                .orderBy(desc(subscriptionPaymentsTable.createdAt), desc(subscriptionPaymentsTable.id))
+                .limit(limit)
+                .offset(offset)
+        ]);
 
         const formatted = payments.map(p => {
             // Map SUCCESS -> PAID, PENDING -> PENDING, etc.
@@ -634,11 +734,14 @@ export const getAllTransactions = async (req: Request, res: Response) => {
             };
         });
 
+        const total = Number(countRow?.count || 0);
+
         return res.status(200).json({
             status: 200,
             success: true,
             message: "Fetched all billing transactions successfully",
-            data: formatted
+            data: formatted,
+            pagination: buildPaginationMeta(total, page, limit)
         });
     } catch (error: any) {
         console.error("Error fetching all billing transactions:", error);

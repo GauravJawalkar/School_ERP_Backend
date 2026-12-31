@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
     instituteProfileTable,
@@ -11,6 +11,11 @@ import {
 } from "../models";
 import { getLoggedInUserDetails } from "../services/auth.service";
 import { ApiError } from "../utils/ApiError";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 function roundMoney(v: number): number {
     return Math.round((v + Number.EPSILON) * 100) / 100;
@@ -55,30 +60,67 @@ export const listSalaryStructures = async (req: Request, res: Response) => {
     const q = (res.locals.validatedQuery || req.query) as Record<string, any>;
     const { targetInstituteId } = await resolveScope(req, q.instituteId);
 
-    const rows = await db
-        .select({
-            staffId: staffTable.id,
-            employeeCode: staffTable.employeeCode,
-            firstName: staffTable.firstName,
-            lastName: staffTable.lastName,
-            designation: staffTable.designation,
-            department: staffTable.department,
-            defaultBasicSalary: staffTable.salaryBasic,
-            structureId: salaryStructuresTable.id,
-            basicSalary: salaryStructuresTable.basicSalary,
-            hra: salaryStructuresTable.hra,
-            da: salaryStructuresTable.da,
-            otherAllowances: salaryStructuresTable.otherAllowances,
-            pfDeduction: salaryStructuresTable.pfDeduction,
-            taxDeduction: salaryStructuresTable.taxDeduction,
-            otherDeductions: salaryStructuresTable.otherDeductions,
-            effectiveFrom: salaryStructuresTable.effectiveFrom
-        })
-        .from(staffTable)
-        .innerJoin(usersTable, eq(staffTable.userId, usersTable.id))
-        .leftJoin(salaryStructuresTable, eq(salaryStructuresTable.staffId, staffTable.id))
-        .where(and(eq(staffTable.instituteId, targetInstituteId), eq(usersTable.isActive, true)))
-        .orderBy(asc(staffTable.firstName), asc(staffTable.lastName));
+    const { page, limit, offset } = parsePaginationParams(q, {
+        defaultLimit: 15,
+        maxLimit: 100,
+        allowAll: true
+    });
+
+    const conditions = [
+        eq(staffTable.instituteId, targetInstituteId),
+        eq(usersTable.isActive, true)
+    ];
+
+    const staffPattern = buildSafeIlikePattern(q.search);
+    if (staffPattern) {
+        conditions.push(
+            or(
+                ilike(staffTable.firstName, staffPattern),
+                ilike(staffTable.lastName, staffPattern),
+                ilike(staffTable.employeeCode, staffPattern),
+                ilike(staffTable.designation, staffPattern),
+                ilike(staffTable.department, staffPattern)
+            )!
+        );
+    }
+
+    const whereClause = and(...conditions);
+
+    const [[countRow], rows] = await Promise.all([
+        db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(staffTable)
+            .innerJoin(usersTable, eq(staffTable.userId, usersTable.id))
+            .where(whereClause),
+        db
+            .select({
+                staffId: staffTable.id,
+                employeeCode: staffTable.employeeCode,
+                firstName: staffTable.firstName,
+                lastName: staffTable.lastName,
+                designation: staffTable.designation,
+                department: staffTable.department,
+                defaultBasicSalary: staffTable.salaryBasic,
+                structureId: salaryStructuresTable.id,
+                basicSalary: salaryStructuresTable.basicSalary,
+                hra: salaryStructuresTable.hra,
+                da: salaryStructuresTable.da,
+                otherAllowances: salaryStructuresTable.otherAllowances,
+                pfDeduction: salaryStructuresTable.pfDeduction,
+                taxDeduction: salaryStructuresTable.taxDeduction,
+                otherDeductions: salaryStructuresTable.otherDeductions,
+                effectiveFrom: salaryStructuresTable.effectiveFrom
+            })
+            .from(staffTable)
+            .innerJoin(usersTable, eq(staffTable.userId, usersTable.id))
+            .leftJoin(salaryStructuresTable, eq(salaryStructuresTable.staffId, staffTable.id))
+            .where(whereClause)
+            .orderBy(asc(staffTable.firstName), asc(staffTable.lastName), asc(staffTable.id))
+            .limit(limit)
+            .offset(offset)
+    ]);
+
+    const total = Number(countRow?.count || 0);
 
     const data = rows.map((r) => {
         const basicSalary = Number(r.basicSalary ?? r.defaultBasicSalary ?? 0);
@@ -120,7 +162,8 @@ export const listSalaryStructures = async (req: Request, res: Response) => {
         success: true,
         status: 200,
         message: "Fetched salary structures successfully",
-        data
+        data,
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 
@@ -184,30 +227,54 @@ export const listPayrollRuns = async (req: Request, res: Response) => {
     const q = (res.locals.validatedQuery || req.query) as Record<string, any>;
     const { targetInstituteId } = await resolveScope(req, q.instituteId);
 
-    const rows = await db
-        .select({
-            id: payrollRunsTable.id,
-            month: payrollRunsTable.month,
-            totalGross: payrollRunsTable.totalGross,
-            totalDeductions: payrollRunsTable.totalDeductions,
-            totalNet: payrollRunsTable.totalNet,
-            staffCount: payrollRunsTable.staffCount,
-            status: payrollRunsTable.status,
-            notes: payrollRunsTable.notes,
-            processedAt: payrollRunsTable.processedAt,
-            paidCount: sql<number>`count(${payslipsTable.id}) filter (where ${payslipsTable.status} = 'PAID')::int`
-        })
-        .from(payrollRunsTable)
-        .leftJoin(payslipsTable, eq(payslipsTable.payrollRunId, payrollRunsTable.id))
-        .where(eq(payrollRunsTable.instituteId, targetInstituteId))
-        .groupBy(payrollRunsTable.id)
-        .orderBy(desc(payrollRunsTable.month));
+    const { page, limit, offset } = parsePaginationParams(q, { defaultLimit: 15, maxLimit: 100 });
+    const conditions = [eq(payrollRunsTable.instituteId, targetInstituteId)];
+    const runPattern = buildSafeIlikePattern(q.search);
+    if (runPattern) {
+        conditions.push(
+            or(
+                ilike(payrollRunsTable.month, runPattern),
+                ilike(payrollRunsTable.notes, runPattern)
+            )!
+        );
+    }
+    const whereClause = and(...conditions);
+
+    const [[countRow], rows] = await Promise.all([
+        db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(payrollRunsTable)
+            .where(whereClause),
+        db
+            .select({
+                id: payrollRunsTable.id,
+                month: payrollRunsTable.month,
+                totalGross: payrollRunsTable.totalGross,
+                totalDeductions: payrollRunsTable.totalDeductions,
+                totalNet: payrollRunsTable.totalNet,
+                staffCount: payrollRunsTable.staffCount,
+                status: payrollRunsTable.status,
+                notes: payrollRunsTable.notes,
+                processedAt: payrollRunsTable.processedAt,
+                paidCount: sql<number>`count(${payslipsTable.id}) filter (where ${payslipsTable.status} = 'PAID')::int`
+            })
+            .from(payrollRunsTable)
+            .leftJoin(payslipsTable, eq(payslipsTable.payrollRunId, payrollRunsTable.id))
+            .where(whereClause)
+            .groupBy(payrollRunsTable.id)
+            .orderBy(desc(payrollRunsTable.month))
+            .limit(limit)
+            .offset(offset)
+    ]);
+
+    const total = Number(countRow?.count || 0);
 
     return res.status(200).json({
         success: true,
         status: 200,
         message: "Fetched payroll runs successfully",
-        data: rows
+        data: rows,
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 

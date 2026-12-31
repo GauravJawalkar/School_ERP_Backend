@@ -14,6 +14,11 @@ import {
 import { getLoggedInUserDetails } from "../services/auth.service";
 import { ApiError } from "../utils/ApiError";
 import { buildCsv } from "../helpers/csv.helper";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 const DEFAULT_FINE_PER_DAY = 5;
 const DEFAULT_MAX_FINE = 500;
@@ -118,27 +123,44 @@ export const updateLibrarySettings = async (req: Request, res: Response) => {
 export const listBooks = async (req: Request, res: Response) => {
     const q = (res.locals.validatedQuery || req.query) as Record<string, any>;
     const { targetInstituteId } = await resolveScope(req, q.instituteId);
+    const { page, limit, offset } = parsePaginationParams(q, {
+        defaultLimit: 15,
+        maxLimit: 100,
+        allowAll: true
+    });
     const conditions = [eq(libraryBooksTable.instituteId, targetInstituteId)];
 
     if (q.category) conditions.push(eq(libraryBooksTable.category, String(q.category)));
     if (q.activeOnly === "true") conditions.push(eq(libraryBooksTable.isActive, true));
-    if (q.search && String(q.search).trim()) {
-        const pattern = `%${String(q.search).trim()}%`;
+    const bookPattern = buildSafeIlikePattern(q.search);
+    if (bookPattern) {
         conditions.push(
             or(
-                ilike(libraryBooksTable.title, pattern),
-                ilike(libraryBooksTable.author, pattern),
-                ilike(libraryBooksTable.isbn, pattern),
-                ilike(libraryBooksTable.category, pattern)
+                ilike(libraryBooksTable.title, bookPattern),
+                ilike(libraryBooksTable.author, bookPattern),
+                ilike(libraryBooksTable.isbn, bookPattern),
+                ilike(libraryBooksTable.category, bookPattern)
             )!
         );
     }
 
-    const rows = await db
-        .select()
-        .from(libraryBooksTable)
-        .where(and(...conditions))
-        .orderBy(asc(libraryBooksTable.title));
+    const whereClause = and(...conditions);
+
+    const [[countRow], rows] = await Promise.all([
+        db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(libraryBooksTable)
+            .where(whereClause),
+        db
+            .select()
+            .from(libraryBooksTable)
+            .where(whereClause)
+            .orderBy(asc(libraryBooksTable.title), asc(libraryBooksTable.id))
+            .limit(limit)
+            .offset(offset)
+    ]);
+
+    const total = Number(countRow?.count || 0);
 
     return res.status(200).json({
         success: true,
@@ -148,7 +170,8 @@ export const listBooks = async (req: Request, res: Response) => {
             ...r,
             issuedCopies: Math.max(0, r.totalCopies - r.availableCopies),
             unitPrice: r.unitPrice ? Number(r.unitPrice) : null
-        }))
+        })),
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 
@@ -308,6 +331,7 @@ export const listIssues = async (req: Request, res: Response) => {
     const auth = await resolveScope(req, q.instituteId);
     const settings = await getSettingsForInstitute(auth.targetInstituteId);
     const today = todayISO();
+    const { page, limit, offset } = parsePaginationParams(q, { defaultLimit: 15, maxLimit: 100 });
 
     const conditions = [eq(libraryIssuesTable.instituteId, auth.targetInstituteId)];
 
@@ -326,54 +350,70 @@ export const listIssues = async (req: Request, res: Response) => {
             conditions.push(eq(libraryIssuesTable.status, "ISSUED"));
             conditions.push(lt(libraryIssuesTable.dueDate, today));
         }
-        if (q.search && String(q.search).trim()) {
-            const pattern = `%${String(q.search).trim()}%`;
+        const issuePattern = buildSafeIlikePattern(q.search);
+        if (issuePattern) {
             conditions.push(
                 or(
-                    ilike(libraryBooksTable.title, pattern),
-                    ilike(libraryBooksTable.isbn, pattern),
-                    ilike(studentsTable.firstName, pattern),
-                    ilike(studentsTable.lastName, pattern),
-                    ilike(usersTable.firstName, pattern),
-                    ilike(usersTable.lastName, pattern)
+                    ilike(libraryBooksTable.title, issuePattern),
+                    ilike(libraryBooksTable.isbn, issuePattern),
+                    ilike(studentsTable.firstName, issuePattern),
+                    ilike(studentsTable.lastName, issuePattern),
+                    ilike(usersTable.firstName, issuePattern),
+                    ilike(usersTable.lastName, issuePattern)
                 )!
             );
         }
     }
 
-    const rows = await db
-        .select({
-            id: libraryIssuesTable.id,
-            bookId: libraryIssuesTable.bookId,
-            bookTitle: libraryBooksTable.title,
-            bookAuthor: libraryBooksTable.author,
-            isbn: libraryBooksTable.isbn,
-            borrowerType: libraryIssuesTable.borrowerType,
-            studentId: libraryIssuesTable.studentId,
-            staffId: libraryIssuesTable.staffId,
-            studentName: sql<string>`concat(${studentsTable.firstName}, ' ', ${studentsTable.lastName})`,
-            admissionNo: studentsTable.admissionNo,
-            className: classesTable.className,
-            sectionName: sectionsTable.name,
-            staffName: sql<string>`concat(${usersTable.firstName}, ' ', ${usersTable.lastName})`,
-            issueDate: libraryIssuesTable.issueDate,
-            dueDate: libraryIssuesTable.dueDate,
-            returnDate: libraryIssuesTable.returnDate,
-            status: libraryIssuesTable.status,
-            fineAmount: libraryIssuesTable.fineAmount,
-            fineStatus: libraryIssuesTable.fineStatus,
-            fineNote: libraryIssuesTable.fineNote,
-            remarks: libraryIssuesTable.remarks
-        })
-        .from(libraryIssuesTable)
-        .innerJoin(libraryBooksTable, eq(libraryIssuesTable.bookId, libraryBooksTable.id))
-        .leftJoin(studentsTable, eq(libraryIssuesTable.studentId, studentsTable.id))
-        .leftJoin(classesTable, eq(studentsTable.currentClassId, classesTable.id))
-        .leftJoin(sectionsTable, eq(studentsTable.currentSectionId, sectionsTable.id))
-        .leftJoin(staffTable, eq(libraryIssuesTable.staffId, staffTable.id))
-        .leftJoin(usersTable, eq(staffTable.userId, usersTable.id))
-        .where(and(...conditions))
-        .orderBy(desc(libraryIssuesTable.id));
+    const whereClause = and(...conditions);
+
+    const [[countRow], rows] = await Promise.all([
+        db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(libraryIssuesTable)
+            .innerJoin(libraryBooksTable, eq(libraryIssuesTable.bookId, libraryBooksTable.id))
+            .leftJoin(studentsTable, eq(libraryIssuesTable.studentId, studentsTable.id))
+            .leftJoin(staffTable, eq(libraryIssuesTable.staffId, staffTable.id))
+            .leftJoin(usersTable, eq(staffTable.userId, usersTable.id))
+            .where(whereClause),
+        db
+            .select({
+                id: libraryIssuesTable.id,
+                bookId: libraryIssuesTable.bookId,
+                bookTitle: libraryBooksTable.title,
+                bookAuthor: libraryBooksTable.author,
+                isbn: libraryBooksTable.isbn,
+                borrowerType: libraryIssuesTable.borrowerType,
+                studentId: libraryIssuesTable.studentId,
+                staffId: libraryIssuesTable.staffId,
+                studentName: sql<string>`concat(${studentsTable.firstName}, ' ', ${studentsTable.lastName})`,
+                admissionNo: studentsTable.admissionNo,
+                className: classesTable.className,
+                sectionName: sectionsTable.name,
+                staffName: sql<string>`concat(${usersTable.firstName}, ' ', ${usersTable.lastName})`,
+                issueDate: libraryIssuesTable.issueDate,
+                dueDate: libraryIssuesTable.dueDate,
+                returnDate: libraryIssuesTable.returnDate,
+                status: libraryIssuesTable.status,
+                fineAmount: libraryIssuesTable.fineAmount,
+                fineStatus: libraryIssuesTable.fineStatus,
+                fineNote: libraryIssuesTable.fineNote,
+                remarks: libraryIssuesTable.remarks
+            })
+            .from(libraryIssuesTable)
+            .innerJoin(libraryBooksTable, eq(libraryIssuesTable.bookId, libraryBooksTable.id))
+            .leftJoin(studentsTable, eq(libraryIssuesTable.studentId, studentsTable.id))
+            .leftJoin(classesTable, eq(studentsTable.currentClassId, classesTable.id))
+            .leftJoin(sectionsTable, eq(studentsTable.currentSectionId, sectionsTable.id))
+            .leftJoin(staffTable, eq(libraryIssuesTable.staffId, staffTable.id))
+            .leftJoin(usersTable, eq(staffTable.userId, usersTable.id))
+            .where(whereClause)
+            .orderBy(desc(libraryIssuesTable.id))
+            .limit(limit)
+            .offset(offset)
+    ]);
+
+    const total = Number(countRow?.count || 0);
 
     return res.status(200).json({
         success: true,
@@ -397,7 +437,8 @@ export const listIssues = async (req: Request, res: Response) => {
                 suggestedFine,
                 fineAmount: Number(r.fineAmount)
             };
-        })
+        }),
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 

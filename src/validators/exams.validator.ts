@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { idParamSchema, positiveInt, trimmedString } from "./common.validator";
+import {
+    idParamSchema,
+    paginationQueryFields,
+    paginationWithAllQueryFields,
+    positiveInt,
+    trimmedString
+} from "./common.validator";
 
 export const examTypeEnum = z.enum([
     "UNIT_TEST",
@@ -40,7 +46,7 @@ export const listExamsQuerySchema = {
         instituteId: positiveInt.optional(),
         academicYearId: positiveInt.optional(),
         status: examStatusEnum.optional(),
-        search: z.string().trim().max(100).optional()
+        ...paginationWithAllQueryFields
     })
 };
 

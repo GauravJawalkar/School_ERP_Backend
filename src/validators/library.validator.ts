@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { idParamSchema, nonNegativeAmount, positiveInt, trimmedString } from "./common.validator";
+import {
+    idParamSchema,
+    nonNegativeAmount,
+    paginationQueryFields,
+    paginationWithAllQueryFields,
+    positiveInt,
+    trimmedString
+} from "./common.validator";
 
 const dateYYYYMMDD = z
     .string()
@@ -22,9 +29,9 @@ export const updateLibrarySettingsSchema = {
 export const listBooksQuerySchema = {
     query: z.object({
         instituteId: positiveInt.optional(),
-        search: z.string().trim().max(120).optional(),
         category: z.string().trim().max(80).optional(),
-        activeOnly: z.enum(["true", "false"]).optional()
+        activeOnly: z.enum(["true", "false"]).optional(),
+        ...paginationWithAllQueryFields
     })
 };
 
@@ -78,7 +85,7 @@ export const listIssuesQuerySchema = {
         status: libraryIssueStatusEnum.optional(),
         borrowerType: libraryBorrowerTypeEnum.optional(),
         overdueOnly: z.enum(["true", "false"]).optional(),
-        search: z.string().trim().max(120).optional()
+        ...paginationQueryFields
     })
 };
 

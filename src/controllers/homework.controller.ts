@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { and, desc, eq, gte, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, lt, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
     classesTable,
@@ -16,6 +16,11 @@ import { uploadImageToCloudinary } from "../helpers/uploadToCloudinary";
 import { MAX_HOMEWORK_FILE_SIZE_BYTES } from "../middlewares/multer.middleware";
 import { getLoggedInUserDetails } from "../services/auth.service";
 import { ApiError } from "../utils/ApiError";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 function todayISO(): string {
     return new Date().toISOString().split("T")[0]!;
@@ -66,6 +71,7 @@ export const listHomework = async (req: Request, res: Response) => {
         }
     }
 
+    const { page, limit, offset } = parsePaginationParams(q, { defaultLimit: 15, maxLimit: 100 });
     const today = todayISO();
     if (q.status === "OVERDUE") {
         conditions.push(lt(homeworkTable.dueDate, today));
@@ -73,40 +79,67 @@ export const listHomework = async (req: Request, res: Response) => {
         conditions.push(gte(homeworkTable.dueDate, today));
     }
 
-    const rows = await db
-        .select({
-            id: homeworkTable.id,
-            academicYearId: homeworkTable.academicYearId,
-            classId: homeworkTable.classId,
-            className: classesTable.className,
-            sectionId: homeworkTable.sectionId,
-            sectionName: sectionsTable.name,
-            classSubjectId: homeworkTable.classSubjectId,
-            subjectName: sql<string>`coalesce(${classSubjectsTable.displayName}, ${subjectsTable.name})`,
-            title: homeworkTable.title,
-            description: homeworkTable.description,
-            dueDate: homeworkTable.dueDate,
-            attachmentUrl: homeworkTable.attachmentUrl,
-            attachmentName: homeworkTable.attachmentName,
-            referenceLink: homeworkTable.referenceLink,
-            assignedBy: homeworkTable.assignedBy,
-            assignedByName: sql<string>`concat(${usersTable.firstName}, ' ', ${usersTable.lastName})`,
-            createdAt: homeworkTable.createdAt
-        })
-        .from(homeworkTable)
-        .innerJoin(classesTable, eq(homeworkTable.classId, classesTable.id))
-        .leftJoin(sectionsTable, eq(homeworkTable.sectionId, sectionsTable.id))
-        .innerJoin(classSubjectsTable, eq(homeworkTable.classSubjectId, classSubjectsTable.id))
-        .innerJoin(subjectsTable, eq(classSubjectsTable.subjectId, subjectsTable.id))
-        .leftJoin(usersTable, eq(homeworkTable.assignedBy, usersTable.id))
-        .where(and(...conditions))
-        .orderBy(desc(homeworkTable.dueDate), desc(homeworkTable.id));
+    const hwPattern = buildSafeIlikePattern(q.search);
+    if (hwPattern) {
+        conditions.push(
+            or(
+                ilike(homeworkTable.title, hwPattern),
+                ilike(homeworkTable.description, hwPattern),
+                ilike(subjectsTable.name, hwPattern),
+                ilike(classSubjectsTable.displayName, hwPattern)
+            )!
+        );
+    }
+
+    const whereClause = and(...conditions);
+
+    const [[countRow], rows] = await Promise.all([
+        db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(homeworkTable)
+            .innerJoin(classSubjectsTable, eq(homeworkTable.classSubjectId, classSubjectsTable.id))
+            .innerJoin(subjectsTable, eq(classSubjectsTable.subjectId, subjectsTable.id))
+            .where(whereClause),
+        db
+            .select({
+                id: homeworkTable.id,
+                academicYearId: homeworkTable.academicYearId,
+                classId: homeworkTable.classId,
+                className: classesTable.className,
+                sectionId: homeworkTable.sectionId,
+                sectionName: sectionsTable.name,
+                classSubjectId: homeworkTable.classSubjectId,
+                subjectName: sql<string>`coalesce(${classSubjectsTable.displayName}, ${subjectsTable.name})`,
+                title: homeworkTable.title,
+                description: homeworkTable.description,
+                dueDate: homeworkTable.dueDate,
+                attachmentUrl: homeworkTable.attachmentUrl,
+                attachmentName: homeworkTable.attachmentName,
+                referenceLink: homeworkTable.referenceLink,
+                assignedBy: homeworkTable.assignedBy,
+                assignedByName: sql<string>`concat(${usersTable.firstName}, ' ', ${usersTable.lastName})`,
+                createdAt: homeworkTable.createdAt
+            })
+            .from(homeworkTable)
+            .innerJoin(classesTable, eq(homeworkTable.classId, classesTable.id))
+            .leftJoin(sectionsTable, eq(homeworkTable.sectionId, sectionsTable.id))
+            .innerJoin(classSubjectsTable, eq(homeworkTable.classSubjectId, classSubjectsTable.id))
+            .innerJoin(subjectsTable, eq(classSubjectsTable.subjectId, subjectsTable.id))
+            .leftJoin(usersTable, eq(homeworkTable.assignedBy, usersTable.id))
+            .where(whereClause)
+            .orderBy(desc(homeworkTable.dueDate), desc(homeworkTable.id))
+            .limit(limit)
+            .offset(offset)
+    ]);
+
+    const total = Number(countRow?.count || 0);
 
     return res.status(200).json({
         success: true,
         status: 200,
         message: "Fetched homework successfully",
-        data: rows.map((r) => ({ ...r, isOverdue: String(r.dueDate) < today }))
+        data: rows.map((r) => ({ ...r, isOverdue: String(r.dueDate) < today })),
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 

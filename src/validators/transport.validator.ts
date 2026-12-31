@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { idParamSchema, nonNegativeAmount, positiveInt, trimmedString } from "./common.validator";
+import {
+    idParamSchema,
+    nonNegativeAmount,
+    paginationQueryFields,
+    positiveInt,
+    trimmedString
+} from "./common.validator";
 
 const dateYYYYMMDD = z
     .string()
@@ -91,7 +97,7 @@ export const listAssignmentsQuerySchema = {
         instituteId: positiveInt.optional(),
         academicYearId: positiveInt.optional(),
         routeId: positiveInt.optional(),
-        search: z.string().trim().max(120).optional()
+        ...paginationQueryFields
     })
 };
 

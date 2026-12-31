@@ -1,9 +1,14 @@
 import type { Request, Response } from "express";
-import { and, desc, eq, gte, ilike, inArray, isNull, or } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { classesTable, noticesTable, studentsTable, usersTable } from "../models";
 import { getLoggedInUserDetails } from "../services/auth.service";
 import { ApiError } from "../utils/ApiError";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 function todayISO(): string {
     return new Date().toISOString().split("T")[0]!;
@@ -70,33 +75,46 @@ export const listNotices = async (req: Request, res: Response) => {
     if (q.priority) {
         conditions.push(eq(noticesTable.priority, q.priority));
     }
-    if (q.search && String(q.search).trim()) {
-        const pattern = `%${String(q.search).trim()}%`;
-        conditions.push(or(ilike(noticesTable.title, pattern), ilike(noticesTable.content, pattern))!);
+    const { page, limit, offset } = parsePaginationParams(q, { defaultLimit: 15, maxLimit: 100 });
+    const noticePattern = buildSafeIlikePattern(q.search);
+    if (noticePattern) {
+        conditions.push(or(ilike(noticesTable.title, noticePattern), ilike(noticesTable.content, noticePattern))!);
     }
 
-    const rows = await db
-        .select({
-            id: noticesTable.id,
-            title: noticesTable.title,
-            content: noticesTable.content,
-            audience: noticesTable.audience,
-            targetClassId: noticesTable.targetClassId,
-            targetClassName: classesTable.className,
-            priority: noticesTable.priority,
-            isPinned: noticesTable.isPinned,
-            isPublished: noticesTable.isPublished,
-            publishDate: noticesTable.publishDate,
-            expiresAt: noticesTable.expiresAt,
-            createdAt: noticesTable.createdAt,
-            authorFirstName: usersTable.firstName,
-            authorLastName: usersTable.lastName
-        })
-        .from(noticesTable)
-        .leftJoin(classesTable, eq(noticesTable.targetClassId, classesTable.id))
-        .leftJoin(usersTable, eq(noticesTable.createdBy, usersTable.id))
-        .where(and(...conditions))
-        .orderBy(desc(noticesTable.isPinned), desc(noticesTable.publishDate), desc(noticesTable.id));
+    const whereClause = and(...conditions);
+
+    const [[countRow], rows] = await Promise.all([
+        db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(noticesTable)
+            .where(whereClause),
+        db
+            .select({
+                id: noticesTable.id,
+                title: noticesTable.title,
+                content: noticesTable.content,
+                audience: noticesTable.audience,
+                targetClassId: noticesTable.targetClassId,
+                targetClassName: classesTable.className,
+                priority: noticesTable.priority,
+                isPinned: noticesTable.isPinned,
+                isPublished: noticesTable.isPublished,
+                publishDate: noticesTable.publishDate,
+                expiresAt: noticesTable.expiresAt,
+                createdAt: noticesTable.createdAt,
+                authorFirstName: usersTable.firstName,
+                authorLastName: usersTable.lastName
+            })
+            .from(noticesTable)
+            .leftJoin(classesTable, eq(noticesTable.targetClassId, classesTable.id))
+            .leftJoin(usersTable, eq(noticesTable.createdBy, usersTable.id))
+            .where(whereClause)
+            .orderBy(desc(noticesTable.isPinned), desc(noticesTable.publishDate), desc(noticesTable.id))
+            .limit(limit)
+            .offset(offset)
+    ]);
+
+    const total = Number(countRow?.count || 0);
 
     return res.status(200).json({
         success: true,
@@ -105,7 +123,8 @@ export const listNotices = async (req: Request, res: Response) => {
         data: rows.map((r) => ({
             ...r,
             authorName: `${r.authorFirstName || ""} ${r.authorLastName || ""}`.trim() || "Admin"
-        }))
+        })),
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 

@@ -10,6 +10,11 @@ import {
 } from "../models";
 import { getLoggedInUserDetails } from "../services/auth.service";
 import { ApiError } from "../utils/ApiError";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 async function resolveScope(req: Request, explicitInstituteId?: number | string | null) {
     const auth = await getLoggedInUserDetails(req);
@@ -42,49 +47,62 @@ export const listRecipients = async (req: Request, res: Response) => {
         ne(usersTable.id, auth.loggedInUserId)
     ];
 
-    if (q.search && String(q.search).trim()) {
-        const pattern = `%${String(q.search).trim()}%`;
+    const { page, limit, offset } = parsePaginationParams(q, { defaultLimit: 20, maxLimit: 100 });
+    const recipientPattern = buildSafeIlikePattern(q.search);
+    if (recipientPattern) {
         conditions.push(
             or(
-                ilike(usersTable.firstName, pattern),
-                ilike(usersTable.lastName, pattern),
-                ilike(usersTable.email, pattern)
+                ilike(usersTable.firstName, recipientPattern),
+                ilike(usersTable.lastName, recipientPattern),
+                ilike(usersTable.email, recipientPattern)
             )!
         );
     }
 
-    const rows = await db
-        .select({
-            id: usersTable.id,
-            firstName: usersTable.firstName,
-            lastName: usersTable.lastName,
-            email: usersTable.email,
-            roleName: rolesTable.name
-        })
-        .from(usersTable)
-        .leftJoin(userRoleTable, eq(userRoleTable.userId, usersTable.id))
-        .leftJoin(rolesTable, eq(userRoleTable.roleId, rolesTable.id))
-        .where(and(...conditions))
-        .orderBy(asc(usersTable.firstName))
-        .limit(50);
+    const whereClause = and(...conditions);
 
-    const dedup = new Map<string, { id: string; name: string; email: string; role: string }>();
-    for (const r of rows) {
-        if (!dedup.has(r.id)) {
-            dedup.set(r.id, {
-                id: r.id,
-                name: `${r.firstName || ""} ${r.lastName || ""}`.trim() || r.email,
-                email: r.email,
-                role: r.roleName || "USER"
-            });
-        }
-    }
+    const [[countRow], rows] = await Promise.all([
+        db
+            .select({ count: sql<number>`COUNT(DISTINCT ${usersTable.id})::int` })
+            .from(usersTable)
+            .where(whereClause),
+        db
+            .select({
+                id: usersTable.id,
+                firstName: usersTable.firstName,
+                lastName: usersTable.lastName,
+                email: usersTable.email,
+                roleName: sql<string>`COALESCE(
+                    (
+                        SELECT r.name FROM "userRoleTable" ur
+                        INNER JOIN "rolesTable" r ON r.id = ur."roleId"
+                        WHERE ur."userId" = ${usersTable.id}
+                        ORDER BY ur.id ASC
+                        LIMIT 1
+                    ),
+                    'USER'
+                )`
+            })
+            .from(usersTable)
+            .where(whereClause)
+            .orderBy(asc(usersTable.firstName), asc(usersTable.lastName), asc(usersTable.id))
+            .limit(limit)
+            .offset(offset)
+    ]);
+
+    const total = Number(countRow?.count || 0);
 
     return res.status(200).json({
         success: true,
         status: 200,
         message: "Fetched directory recipients",
-        data: Array.from(dedup.values())
+        data: rows.map((r) => ({
+            id: r.id,
+            name: `${r.firstName || ""} ${r.lastName || ""}`.trim() || r.email,
+            email: r.email,
+            role: r.roleName || "USER"
+        })),
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 
@@ -108,41 +126,55 @@ export const listThreads = async (req: Request, res: Response) => {
         );
     }
 
+    const { page, limit, offset } = parsePaginationParams(q, { defaultLimit: 20, maxLimit: 100 });
     if (q.threadType) {
         conditions.push(eq(messageThreadsTable.threadType, q.threadType));
     }
-    if (q.search && String(q.search).trim()) {
-        const pattern = `%${String(q.search).trim()}%`;
+    const threadPattern = buildSafeIlikePattern(q.search);
+    if (threadPattern) {
         conditions.push(
             or(
-                ilike(messageThreadsTable.subject, pattern),
-                ilike(messageThreadsTable.lastMessagePreview, pattern)
+                ilike(messageThreadsTable.subject, threadPattern),
+                ilike(messageThreadsTable.lastMessagePreview, threadPattern)
             )!
         );
     }
 
-    const threads = await db
-        .select({
-            id: messageThreadsTable.id,
-            subject: messageThreadsTable.subject,
-            threadType: messageThreadsTable.threadType,
-            targetAudience: messageThreadsTable.targetAudience,
-            createdBy: messageThreadsTable.createdBy,
-            recipientUserId: messageThreadsTable.recipientUserId,
-            lastMessageAt: messageThreadsTable.lastMessageAt,
-            lastMessagePreview: messageThreadsTable.lastMessagePreview,
-            createdAt: messageThreadsTable.createdAt
-        })
-        .from(messageThreadsTable)
-        .where(and(...conditions))
-        .orderBy(desc(messageThreadsTable.lastMessageAt));
+    const whereClause = and(...conditions);
+
+    const [[countRow], threads] = await Promise.all([
+        db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(messageThreadsTable)
+            .where(whereClause),
+        db
+            .select({
+                id: messageThreadsTable.id,
+                subject: messageThreadsTable.subject,
+                threadType: messageThreadsTable.threadType,
+                targetAudience: messageThreadsTable.targetAudience,
+                createdBy: messageThreadsTable.createdBy,
+                recipientUserId: messageThreadsTable.recipientUserId,
+                lastMessageAt: messageThreadsTable.lastMessageAt,
+                lastMessagePreview: messageThreadsTable.lastMessagePreview,
+                createdAt: messageThreadsTable.createdAt
+            })
+            .from(messageThreadsTable)
+            .where(whereClause)
+            .orderBy(desc(messageThreadsTable.lastMessageAt), desc(messageThreadsTable.id))
+            .limit(limit)
+            .offset(offset)
+    ]);
+
+    const total = Number(countRow?.count || 0);
 
     if (threads.length === 0) {
         return res.status(200).json({
             success: true,
             status: 200,
             message: "Fetched message threads",
-            data: []
+            data: [],
+            pagination: buildPaginationMeta(total, page, limit)
         });
     }
 
@@ -194,7 +226,8 @@ export const listThreads = async (req: Request, res: Response) => {
             creatorName: userMap.get(t.createdBy) || "User",
             recipientName: t.recipientUserId ? userMap.get(t.recipientUserId) || "User" : null,
             unreadCount: unreadMap.get(t.id) ?? 0
-        }))
+        })),
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 

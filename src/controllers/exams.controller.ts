@@ -13,6 +13,11 @@ import {
 } from "../models";
 import { DEFAULT_GRADING_SCALE, type GradeBand } from "../helpers/grading.helper";
 import { getLoggedInUserDetails } from "../services/auth.service";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 import { ApiError } from "../utils/ApiError";
 
 export async function resolveExamScope(
@@ -75,6 +80,12 @@ export const listExams = async (req: Request, res: Response) => {
     const q = (res.locals.validatedQuery || req.query) as Record<string, any>;
     const { targetInstituteId } = await resolveExamScope(req, q.instituteId);
 
+    const { page, limit, offset } = parsePaginationParams(q, {
+        defaultLimit: 15,
+        maxLimit: 100,
+        allowAll: true
+    });
+
     const conditions = [eq(examsTable.instituteId, targetInstituteId)];
     if (q.academicYearId) {
         conditions.push(eq(examsTable.academicYearId, Number(q.academicYearId)));
@@ -82,39 +93,53 @@ export const listExams = async (req: Request, res: Response) => {
     if (q.status) {
         conditions.push(eq(examsTable.status, q.status));
     }
-    if (q.search && String(q.search).trim()) {
-        conditions.push(ilike(examsTable.name, `%${String(q.search).trim()}%`));
+    const examPattern = buildSafeIlikePattern(q.search);
+    if (examPattern) {
+        conditions.push(ilike(examsTable.name, examPattern));
     }
 
-    const rows = await db
-        .select({
-            id: examsTable.id,
-            instituteId: examsTable.instituteId,
-            academicYearId: examsTable.academicYearId,
-            academicYearName: academicYearsTable.name,
-            name: examsTable.name,
-            examType: examsTable.examType,
-            resultDisplayMode: examsTable.resultDisplayMode,
-            startDate: examsTable.startDate,
-            endDate: examsTable.endDate,
-            status: examsTable.status,
-            description: examsTable.description,
-            createdAt: examsTable.createdAt,
-            scheduleCount: sql<number>`count(${examSchedulesTable.id})::int`,
-            publishedScheduleCount: sql<number>`count(${examSchedulesTable.id}) filter (where ${examSchedulesTable.isPublished} = true)::int`
-        })
-        .from(examsTable)
-        .innerJoin(academicYearsTable, eq(examsTable.academicYearId, academicYearsTable.id))
-        .leftJoin(examSchedulesTable, eq(examSchedulesTable.examId, examsTable.id))
-        .where(and(...conditions))
-        .groupBy(examsTable.id, academicYearsTable.name)
-        .orderBy(desc(examsTable.startDate), desc(examsTable.id));
+    const whereClause = and(...conditions);
+
+    const [[countRow], rows] = await Promise.all([
+        db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(examsTable)
+            .where(whereClause),
+        db
+            .select({
+                id: examsTable.id,
+                instituteId: examsTable.instituteId,
+                academicYearId: examsTable.academicYearId,
+                academicYearName: academicYearsTable.name,
+                name: examsTable.name,
+                examType: examsTable.examType,
+                resultDisplayMode: examsTable.resultDisplayMode,
+                startDate: examsTable.startDate,
+                endDate: examsTable.endDate,
+                status: examsTable.status,
+                description: examsTable.description,
+                createdAt: examsTable.createdAt,
+                scheduleCount: sql<number>`count(${examSchedulesTable.id})::int`,
+                publishedScheduleCount: sql<number>`count(${examSchedulesTable.id}) filter (where ${examSchedulesTable.isPublished} = true)::int`
+            })
+            .from(examsTable)
+            .innerJoin(academicYearsTable, eq(examsTable.academicYearId, academicYearsTable.id))
+            .leftJoin(examSchedulesTable, eq(examSchedulesTable.examId, examsTable.id))
+            .where(whereClause)
+            .groupBy(examsTable.id, academicYearsTable.name)
+            .orderBy(desc(examsTable.startDate), desc(examsTable.id))
+            .limit(limit)
+            .offset(offset)
+    ]);
+
+    const total = Number(countRow?.count || 0);
 
     return res.status(200).json({
         success: true,
         status: 200,
         message: "Fetched exams successfully",
-        data: rows
+        data: rows,
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 

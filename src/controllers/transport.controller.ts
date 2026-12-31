@@ -13,6 +13,11 @@ import {
 import { getLoggedInUserDetails } from "../services/auth.service";
 import { ApiError } from "../utils/ApiError";
 import { buildCsv } from "../helpers/csv.helper";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 function todayISO(): string {
     return new Date().toISOString().split("T")[0]!;
@@ -416,47 +421,62 @@ export const listAssignments = async (req: Request, res: Response) => {
     if (q.academicYearId) {
         conditions.push(eq(studentTransportTable.academicYearId, Number(q.academicYearId)));
     }
+    const { page, limit, offset } = parsePaginationParams(q, { defaultLimit: 15, maxLimit: 100 });
     if (q.routeId) conditions.push(eq(studentTransportTable.routeId, Number(q.routeId)));
-    if (q.search && String(q.search).trim()) {
-        const pattern = `%${String(q.search).trim()}%`;
+    const assignPattern = buildSafeIlikePattern(q.search);
+    if (assignPattern) {
         conditions.push(
             or(
-                ilike(studentsTable.firstName, pattern),
-                ilike(studentsTable.lastName, pattern),
-                ilike(transportRoutesTable.routeName, pattern),
-                ilike(transportRoutesTable.routeCode, pattern)
+                ilike(studentsTable.firstName, assignPattern),
+                ilike(studentsTable.lastName, assignPattern),
+                ilike(transportRoutesTable.routeName, assignPattern),
+                ilike(transportRoutesTable.routeCode, assignPattern)
             )!
         );
     }
 
-    const rows = await db
-        .select({
-            id: studentTransportTable.id,
-            academicYearId: studentTransportTable.academicYearId,
-            studentId: studentTransportTable.studentId,
-            studentName: sql<string>`concat(${studentsTable.firstName}, ' ', ${studentsTable.lastName})`,
-            admissionNo: studentsTable.admissionNo,
-            className: classesTable.className,
-            sectionName: sectionsTable.name,
-            routeId: studentTransportTable.routeId,
-            routeName: transportRoutesTable.routeName,
-            routeCode: transportRoutesTable.routeCode,
-            routeMonthlyFee: transportRoutesTable.monthlyFee,
-            stopId: studentTransportTable.stopId,
-            stopName: transportStopsTable.stopName,
-            pickupTime: transportStopsTable.pickupTime,
-            stopFee: transportStopsTable.stopFee,
-            monthlyFeeOverride: studentTransportTable.monthlyFeeOverride,
-            assignedDate: studentTransportTable.assignedDate
-        })
-        .from(studentTransportTable)
-        .innerJoin(studentsTable, eq(studentTransportTable.studentId, studentsTable.id))
-        .innerJoin(transportRoutesTable, eq(studentTransportTable.routeId, transportRoutesTable.id))
-        .leftJoin(classesTable, eq(studentsTable.currentClassId, classesTable.id))
-        .leftJoin(sectionsTable, eq(studentsTable.currentSectionId, sectionsTable.id))
-        .leftJoin(transportStopsTable, eq(studentTransportTable.stopId, transportStopsTable.id))
-        .where(and(...conditions))
-        .orderBy(desc(studentTransportTable.id));
+    const whereClause = and(...conditions);
+
+    const [[countRow], rows] = await Promise.all([
+        db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(studentTransportTable)
+            .innerJoin(studentsTable, eq(studentTransportTable.studentId, studentsTable.id))
+            .innerJoin(transportRoutesTable, eq(studentTransportTable.routeId, transportRoutesTable.id))
+            .where(whereClause),
+        db
+            .select({
+                id: studentTransportTable.id,
+                academicYearId: studentTransportTable.academicYearId,
+                studentId: studentTransportTable.studentId,
+                studentName: sql<string>`concat(${studentsTable.firstName}, ' ', ${studentsTable.lastName})`,
+                admissionNo: studentsTable.admissionNo,
+                className: classesTable.className,
+                sectionName: sectionsTable.name,
+                routeId: studentTransportTable.routeId,
+                routeName: transportRoutesTable.routeName,
+                routeCode: transportRoutesTable.routeCode,
+                routeMonthlyFee: transportRoutesTable.monthlyFee,
+                stopId: studentTransportTable.stopId,
+                stopName: transportStopsTable.stopName,
+                pickupTime: transportStopsTable.pickupTime,
+                stopFee: transportStopsTable.stopFee,
+                monthlyFeeOverride: studentTransportTable.monthlyFeeOverride,
+                assignedDate: studentTransportTable.assignedDate
+            })
+            .from(studentTransportTable)
+            .innerJoin(studentsTable, eq(studentTransportTable.studentId, studentsTable.id))
+            .innerJoin(transportRoutesTable, eq(studentTransportTable.routeId, transportRoutesTable.id))
+            .leftJoin(classesTable, eq(studentsTable.currentClassId, classesTable.id))
+            .leftJoin(sectionsTable, eq(studentsTable.currentSectionId, sectionsTable.id))
+            .leftJoin(transportStopsTable, eq(studentTransportTable.stopId, transportStopsTable.id))
+            .where(whereClause)
+            .orderBy(desc(studentTransportTable.id))
+            .limit(limit)
+            .offset(offset)
+    ]);
+
+    const total = Number(countRow?.count || 0);
 
     return res.status(200).json({
         success: true,
@@ -467,7 +487,8 @@ export const listAssignments = async (req: Request, res: Response) => {
             effectiveMonthlyFee: Number(
                 r.monthlyFeeOverride ?? r.stopFee ?? r.routeMonthlyFee ?? 0
             )
-        }))
+        })),
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 

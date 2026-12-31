@@ -15,6 +15,7 @@ import {
 } from "../models";
 import { getLoggedInUserDetails } from "../services/auth.service";
 import { ApiError } from "../utils/ApiError";
+import { buildSafeIlikePattern, MAX_LOOKUP_LIMIT } from "../helpers/pagination.helper";
 
 export async function resolveAcademicScope(
     req: Request,
@@ -55,8 +56,8 @@ export const listSubjects = async (req: Request, res: Response) => {
     if (q.type) {
         conditions.push(eq(subjectsTable.type, q.type));
     }
-    if (q.search && String(q.search).trim()) {
-        const pattern = `%${String(q.search).trim()}%`;
+    const pattern = buildSafeIlikePattern(q.search);
+    if (pattern) {
         conditions.push(or(ilike(subjectsTable.name, pattern), ilike(subjectsTable.code, pattern))!);
     }
 
@@ -64,7 +65,8 @@ export const listSubjects = async (req: Request, res: Response) => {
         .select()
         .from(subjectsTable)
         .where(and(...conditions))
-        .orderBy(asc(subjectsTable.name));
+        .orderBy(asc(subjectsTable.name))
+        .limit(MAX_LOOKUP_LIMIT);
 
     return res.status(200).json({
         success: true,

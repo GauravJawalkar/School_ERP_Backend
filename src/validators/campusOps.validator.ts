@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { idParamSchema, positiveInt, trimmedString } from "./common.validator";
+import {
+    idParamSchema,
+    paginationQueryFields,
+    positiveInt,
+    trimmedString
+} from "./common.validator";
 
 const dateYYYYMMDD = z
     .string()
@@ -24,8 +29,8 @@ export const listVisitorsQuerySchema = {
         purpose: visitorPurposeEnum.optional(),
         fromDate: dateYYYYMMDD.optional(),
         toDate: dateYYYYMMDD.optional(),
-        search: z.string().trim().max(120).optional(),
-        format: z.enum(["json", "csv"]).optional()
+        format: z.enum(["json", "csv"]).optional(),
+        ...paginationQueryFields
     })
 };
 
@@ -69,7 +74,7 @@ export const messageAudienceEnum = z.enum([
 export const listRecipientsQuerySchema = {
     query: z.object({
         instituteId: positiveInt.optional(),
-        search: z.string().trim().max(120).optional()
+        ...paginationQueryFields
     })
 };
 
@@ -77,7 +82,7 @@ export const listThreadsQuerySchema = {
     query: z.object({
         instituteId: positiveInt.optional(),
         threadType: messageThreadTypeEnum.optional(),
-        search: z.string().trim().max(120).optional()
+        ...paginationQueryFields
     })
 };
 

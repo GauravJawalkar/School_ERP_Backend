@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
     idParamSchema,
     nonNegativeAmount,
+    paginationQueryFields,
     positiveAmount,
     positiveInt,
     studentIdParamSchema,
@@ -212,8 +213,8 @@ export const defaultersQuerySchema = {
         instituteId: positiveInt.optional(),
         classId: positiveInt.optional(),
         academicYearId: positiveInt.optional(),
-        search: z.string().trim().max(120).optional(),
-        minOverdueDays: z.coerce.number().int().min(0).optional()
+        minOverdueDays: z.coerce.number().int().min(0).optional(),
+        ...paginationQueryFields
     })
 };
 

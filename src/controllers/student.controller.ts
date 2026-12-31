@@ -26,6 +26,11 @@ import { getNextYearClass, getSameLevelNextYearClass } from "../utils/promotion.
 import { getLoggedInUserDetails } from "../services/auth.service";
 import { sendFirstTimeCredentialsEmail } from "../helpers/firstTimeLoginEmail";
 import { ApiError } from "../utils/ApiError";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 async function resolveScope(req: Request, explicitInstituteId?: number | string | null) {
     const auth = await getLoggedInUserDetails(req);
@@ -68,9 +73,7 @@ const getStuentsForSchool = async (req: Request, res: Response) => {
         throw new ApiError(404, "Institute not found");
     }
 
-    const page = Math.max(1, Number(q.page) || 1);
-    const limit = Math.min(100, Math.max(1, Number(q.limit) || 15));
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = parsePaginationParams(q, { defaultLimit: 15, maxLimit: 100 });
 
     const filters = [eq(studentsTable.instituteId, targetInstituteId)];
 
@@ -91,8 +94,8 @@ const getStuentsForSchool = async (req: Request, res: Response) => {
         filters.push(eq(studentsTable.gender, String(q.gender).toUpperCase() as any));
     }
 
-    if (q.search && String(q.search).trim()) {
-        const pattern = `%${String(q.search).trim()}%`;
+    const pattern = buildSafeIlikePattern(q.search);
+    if (pattern) {
         filters.push(
             or(
                 ilike(studentsTable.firstName, pattern),
@@ -159,12 +162,7 @@ const getStuentsForSchool = async (req: Request, res: Response) => {
         status: 200,
         message: "Students fetched successfully",
         data: rows,
-        pagination: {
-            total,
-            page,
-            limit,
-            totalPages: Math.max(1, Math.ceil(total / limit))
-        }
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 

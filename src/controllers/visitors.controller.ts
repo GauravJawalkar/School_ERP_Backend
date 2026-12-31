@@ -5,6 +5,11 @@ import { usersTable, visitorLogsTable } from "../models";
 import { getLoggedInUserDetails } from "../services/auth.service";
 import { ApiError } from "../utils/ApiError";
 import { buildCsv } from "../helpers/csv.helper";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 function todayISO(): string {
     return new Date().toISOString().split("T")[0]!;
@@ -32,43 +37,37 @@ export const listVisitors = async (req: Request, res: Response) => {
     if (q.purpose) conditions.push(eq(visitorLogsTable.purpose, q.purpose));
     if (q.fromDate) conditions.push(gte(visitorLogsTable.checkInAt, new Date(`${q.fromDate}T00:00:00Z`)));
     if (q.toDate) conditions.push(lte(visitorLogsTable.checkInAt, new Date(`${q.toDate}T23:59:59Z`)));
-    if (q.search && String(q.search).trim()) {
-        const pattern = `%${String(q.search).trim()}%`;
+    const { page, limit, offset } = parsePaginationParams(q, { defaultLimit: 15, maxLimit: 100 });
+    const visitorPattern = buildSafeIlikePattern(q.search);
+    if (visitorPattern) {
         conditions.push(
             or(
-                ilike(visitorLogsTable.visitorName, pattern),
-                ilike(visitorLogsTable.phone, pattern),
-                ilike(visitorLogsTable.hostName, pattern),
-                ilike(visitorLogsTable.badgeNo, pattern)
+                ilike(visitorLogsTable.visitorName, visitorPattern),
+                ilike(visitorLogsTable.phone, visitorPattern),
+                ilike(visitorLogsTable.hostName, visitorPattern),
+                ilike(visitorLogsTable.badgeNo, visitorPattern)
             )!
         );
     }
 
-    const rows = await db
-        .select({
-            id: visitorLogsTable.id,
-            visitorName: visitorLogsTable.visitorName,
-            phone: visitorLogsTable.phone,
-            idProofType: visitorLogsTable.idProofType,
-            idProofLast4: visitorLogsTable.idProofLast4,
-            purpose: visitorLogsTable.purpose,
-            purposeDetail: visitorLogsTable.purposeDetail,
-            hostUserId: visitorLogsTable.hostUserId,
-            hostName: visitorLogsTable.hostName,
-            vehicleNo: visitorLogsTable.vehicleNo,
-            badgeNo: visitorLogsTable.badgeNo,
-            checkInAt: visitorLogsTable.checkInAt,
-            checkOutAt: visitorLogsTable.checkOutAt,
-            status: visitorLogsTable.status,
-            remarks: visitorLogsTable.remarks,
-            loggedByName: sql<string>`concat(${usersTable.firstName}, ' ', ${usersTable.lastName})`
-        })
-        .from(visitorLogsTable)
-        .leftJoin(usersTable, eq(visitorLogsTable.loggedBy, usersTable.id))
-        .where(and(...conditions))
-        .orderBy(desc(visitorLogsTable.checkInAt));
+    const whereClause = and(...conditions);
 
     if (q.format === "csv") {
+        const csvRows = await db
+            .select({
+                visitorName: visitorLogsTable.visitorName,
+                phone: visitorLogsTable.phone,
+                purpose: visitorLogsTable.purpose,
+                hostName: visitorLogsTable.hostName,
+                badgeNo: visitorLogsTable.badgeNo,
+                checkInAt: visitorLogsTable.checkInAt,
+                checkOutAt: visitorLogsTable.checkOutAt,
+                status: visitorLogsTable.status
+            })
+            .from(visitorLogsTable)
+            .where(whereClause)
+            .orderBy(desc(visitorLogsTable.checkInAt));
+
         const csv = buildCsv(
             [
                 "Visitor Name",
@@ -80,7 +79,7 @@ export const listVisitors = async (req: Request, res: Response) => {
                 "Check Out",
                 "Status"
             ],
-            rows.map((r) => [
+            csvRows.map((r) => [
                 r.visitorName,
                 r.phone,
                 r.purpose,
@@ -100,14 +99,47 @@ export const listVisitors = async (req: Request, res: Response) => {
     }
 
     const startOfDay = new Date(`${todayISO()}T00:00:00Z`);
-    const [kpiRow] = await db
-        .select({
-            todayTotal: sql<number>`count(*) filter (where ${visitorLogsTable.checkInAt} >= ${startOfDay})::int`,
-            currentlyInside: sql<number>`count(*) filter (where ${visitorLogsTable.status} = 'CHECKED_IN')::int`,
-            checkedOutToday: sql<number>`count(*) filter (where ${visitorLogsTable.status} = 'CHECKED_OUT' and ${visitorLogsTable.checkOutAt} >= ${startOfDay})::int`
-        })
-        .from(visitorLogsTable)
-        .where(eq(visitorLogsTable.instituteId, targetInstituteId));
+    const [[countRow], rows, [kpiRow]] = await Promise.all([
+        db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(visitorLogsTable)
+            .where(whereClause),
+        db
+            .select({
+                id: visitorLogsTable.id,
+                visitorName: visitorLogsTable.visitorName,
+                phone: visitorLogsTable.phone,
+                idProofType: visitorLogsTable.idProofType,
+                idProofLast4: visitorLogsTable.idProofLast4,
+                purpose: visitorLogsTable.purpose,
+                purposeDetail: visitorLogsTable.purposeDetail,
+                hostUserId: visitorLogsTable.hostUserId,
+                hostName: visitorLogsTable.hostName,
+                vehicleNo: visitorLogsTable.vehicleNo,
+                badgeNo: visitorLogsTable.badgeNo,
+                checkInAt: visitorLogsTable.checkInAt,
+                checkOutAt: visitorLogsTable.checkOutAt,
+                status: visitorLogsTable.status,
+                remarks: visitorLogsTable.remarks,
+                loggedByName: sql<string>`concat(${usersTable.firstName}, ' ', ${usersTable.lastName})`
+            })
+            .from(visitorLogsTable)
+            .leftJoin(usersTable, eq(visitorLogsTable.loggedBy, usersTable.id))
+            .where(whereClause)
+            .orderBy(desc(visitorLogsTable.checkInAt), desc(visitorLogsTable.id))
+            .limit(limit)
+            .offset(offset),
+        db
+            .select({
+                todayTotal: sql<number>`count(*) filter (where ${visitorLogsTable.checkInAt} >= ${startOfDay})::int`,
+                currentlyInside: sql<number>`count(*) filter (where ${visitorLogsTable.status} = 'CHECKED_IN')::int`,
+                checkedOutToday: sql<number>`count(*) filter (where ${visitorLogsTable.status} = 'CHECKED_OUT' and ${visitorLogsTable.checkOutAt} >= ${startOfDay})::int`
+            })
+            .from(visitorLogsTable)
+            .where(eq(visitorLogsTable.instituteId, targetInstituteId))
+    ]);
+
+    const total = Number(countRow?.count || 0);
 
     return res.status(200).json({
         success: true,
@@ -120,7 +152,8 @@ export const listVisitors = async (req: Request, res: Response) => {
                 checkedOutToday: kpiRow?.checkedOutToday ?? 0
             },
             items: rows
-        }
+        },
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 

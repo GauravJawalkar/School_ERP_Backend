@@ -72,3 +72,14 @@ export const optionalDateString = z
     .trim()
     .optional()
     .nullable();
+
+export const paginationQueryFields = {
+    page: positiveInt.optional(),
+    limit: z.coerce.number().int().min(1).max(100).optional(),
+    search: z.string().trim().max(120).optional()
+};
+
+export const paginationWithAllQueryFields = {
+    ...paginationQueryFields,
+    all: z.enum(["true", "false"]).optional()
+};

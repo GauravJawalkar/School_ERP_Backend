@@ -13,6 +13,11 @@ import {
 } from "../models";
 import { getLoggedInUserDetails } from "../services/auth.service";
 import { ApiError } from "../utils/ApiError";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 const DEFAULT_TEMPLATES = [
     {
@@ -190,46 +195,61 @@ export const listIssuedCertificates = async (req: Request, res: Response) => {
     if (q.status) {
         conditions.push(eq(issuedCertificatesTable.status, q.status));
     }
-    if (q.search && String(q.search).trim()) {
-        const pattern = `%${String(q.search).trim()}%`;
+    const { page, limit, offset } = parsePaginationParams(q, { defaultLimit: 15, maxLimit: 100 });
+    const certPattern = buildSafeIlikePattern(q.search);
+    if (certPattern) {
         conditions.push(
             or(
-                ilike(issuedCertificatesTable.certificateNo, pattern),
-                ilike(studentsTable.firstName, pattern),
-                ilike(studentsTable.lastName, pattern),
-                ilike(issuedCertificatesTable.title, pattern)
+                ilike(issuedCertificatesTable.certificateNo, certPattern),
+                ilike(studentsTable.firstName, certPattern),
+                ilike(studentsTable.lastName, certPattern),
+                ilike(issuedCertificatesTable.title, certPattern)
             )!
         );
     }
 
-    const rows = await db
-        .select({
-            id: issuedCertificatesTable.id,
-            certificateNo: issuedCertificatesTable.certificateNo,
-            certificateType: issuedCertificatesTable.certificateType,
-            title: issuedCertificatesTable.title,
-            purpose: issuedCertificatesTable.purpose,
-            status: issuedCertificatesTable.status,
-            issuedDate: issuedCertificatesTable.issuedDate,
-            revokeReason: issuedCertificatesTable.revokeReason,
-            studentId: issuedCertificatesTable.studentId,
-            studentName: sql<string>`concat(${studentsTable.firstName}, ' ', ${studentsTable.lastName})`,
-            admissionNo: studentsTable.admissionNo,
-            className: classesTable.className,
-            sectionName: sectionsTable.name
-        })
-        .from(issuedCertificatesTable)
-        .innerJoin(studentsTable, eq(issuedCertificatesTable.studentId, studentsTable.id))
-        .leftJoin(classesTable, eq(studentsTable.currentClassId, classesTable.id))
-        .leftJoin(sectionsTable, eq(studentsTable.currentSectionId, sectionsTable.id))
-        .where(and(...conditions))
-        .orderBy(desc(issuedCertificatesTable.id));
+    const whereClause = and(...conditions);
+
+    const [[countRow], rows] = await Promise.all([
+        db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(issuedCertificatesTable)
+            .innerJoin(studentsTable, eq(issuedCertificatesTable.studentId, studentsTable.id))
+            .where(whereClause),
+        db
+            .select({
+                id: issuedCertificatesTable.id,
+                certificateNo: issuedCertificatesTable.certificateNo,
+                certificateType: issuedCertificatesTable.certificateType,
+                title: issuedCertificatesTable.title,
+                purpose: issuedCertificatesTable.purpose,
+                status: issuedCertificatesTable.status,
+                issuedDate: issuedCertificatesTable.issuedDate,
+                revokeReason: issuedCertificatesTable.revokeReason,
+                studentId: issuedCertificatesTable.studentId,
+                studentName: sql<string>`concat(${studentsTable.firstName}, ' ', ${studentsTable.lastName})`,
+                admissionNo: studentsTable.admissionNo,
+                className: classesTable.className,
+                sectionName: sectionsTable.name
+            })
+            .from(issuedCertificatesTable)
+            .innerJoin(studentsTable, eq(issuedCertificatesTable.studentId, studentsTable.id))
+            .leftJoin(classesTable, eq(studentsTable.currentClassId, classesTable.id))
+            .leftJoin(sectionsTable, eq(studentsTable.currentSectionId, sectionsTable.id))
+            .where(whereClause)
+            .orderBy(desc(issuedCertificatesTable.id))
+            .limit(limit)
+            .offset(offset)
+    ]);
+
+    const total = Number(countRow?.count || 0);
 
     return res.status(200).json({
         success: true,
         status: 200,
         message: "Fetched issued certificates successfully",
-        data: rows
+        data: rows,
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 

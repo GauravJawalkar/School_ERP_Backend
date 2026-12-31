@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { idParamSchema, nonNegativeAmount, positiveInt, trimmedString } from "./common.validator";
+import {
+    idParamSchema,
+    nonNegativeAmount,
+    paginationQueryFields,
+    positiveInt,
+    trimmedString
+} from "./common.validator";
 
 const monthYYYYMM = z
     .string()
@@ -93,8 +99,8 @@ export const listNoticesQuerySchema = {
         instituteId: positiveInt.optional(),
         audience: noticeAudienceEnum.optional(),
         priority: noticePriorityEnum.optional(),
-        search: z.string().trim().max(120).optional(),
-        includeDrafts: z.enum(["true", "false"]).optional()
+        includeDrafts: z.enum(["true", "false"]).optional(),
+        ...paginationQueryFields
     })
 };
 
@@ -143,7 +149,8 @@ export const listHomeworkQuerySchema = {
         classId: positiveInt.optional(),
         sectionId: positiveInt.optional(),
         classSubjectId: positiveInt.optional(),
-        status: z.enum(["ALL", "ACTIVE", "OVERDUE"]).optional()
+        status: z.enum(["ALL", "ACTIVE", "OVERDUE"]).optional(),
+        ...paginationQueryFields
     })
 };
 
@@ -225,7 +232,7 @@ export const listIssuedCertificatesQuerySchema = {
         studentId: positiveInt.optional(),
         certificateType: certificateTypeEnum.optional(),
         status: certificateStatusEnum.optional(),
-        search: z.string().trim().max(120).optional()
+        ...paginationQueryFields
     })
 };
 

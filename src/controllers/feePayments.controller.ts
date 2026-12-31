@@ -25,6 +25,11 @@ import {
 } from "../helpers/generateInvoiceNumber";
 import { resolveFinanceScope } from "./finance.controller";
 import { ApiError } from "../utils/ApiError";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 function csvCell(value: unknown): string {
     const raw = value === null || value === undefined ? "" : String(value);
@@ -276,9 +281,7 @@ const listInvoices = async (req: Request, res: Response) => {
     const q = (res.locals.validatedQuery || req.query) as Record<string, any>;
     const { targetInstituteId } = await resolveFinanceScope(req, q.instituteId);
 
-    const page = Math.max(1, Number(q.page) || 1);
-    const limit = Math.min(100, Math.max(1, Number(q.limit) || 15));
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = parsePaginationParams(q, { defaultLimit: 15, maxLimit: 100 });
 
     const filters = [eq(invoicesTable.instituteId, targetInstituteId)];
 
@@ -304,14 +307,14 @@ const listInvoices = async (req: Request, res: Response) => {
             filters.push(eq(invoicesTable.status, q.status));
         }
     }
-    if (q.search && String(q.search).trim()) {
-        const pattern = `%${String(q.search).trim()}%`;
+    const invoiceSearchPattern = buildSafeIlikePattern(q.search);
+    if (invoiceSearchPattern) {
         filters.push(
             or(
-                ilike(invoicesTable.invoiceNo, pattern),
-                ilike(studentsTable.firstName, pattern),
-                ilike(studentsTable.lastName, pattern),
-                ilike(feeInstallmentsTable.installmentName, pattern)
+                ilike(invoicesTable.invoiceNo, invoiceSearchPattern),
+                ilike(studentsTable.firstName, invoiceSearchPattern),
+                ilike(studentsTable.lastName, invoiceSearchPattern),
+                ilike(feeInstallmentsTable.installmentName, invoiceSearchPattern)
             )!
         );
     }
@@ -379,12 +382,7 @@ const listInvoices = async (req: Request, res: Response) => {
         status: 200,
         message: "Fetched invoices successfully",
         data: rows.map(decorateInvoiceWithFine),
-        pagination: {
-            page,
-            limit,
-            total,
-            totalPages: Math.max(1, Math.ceil(total / limit))
-        }
+        pagination: buildPaginationMeta(total, page, limit)
     });
 };
 
@@ -982,15 +980,15 @@ const getDefaulters = async (req: Request, res: Response) => {
     if (q.academicYearId) {
         filters.push(eq(invoicesTable.academicYearId, Number(q.academicYearId)));
     }
-    if (q.search && String(q.search).trim()) {
-        const pattern = `%${String(q.search).trim()}%`;
+    const defaulterPattern = buildSafeIlikePattern(q.search);
+    if (defaulterPattern) {
         filters.push(
             or(
-                ilike(studentsTable.firstName, pattern),
-                ilike(studentsTable.lastName, pattern),
-                ilike(parentsTable.fatherName, pattern),
-                ilike(parentsTable.primaryPhone, pattern),
-                ilike(invoicesTable.invoiceNo, pattern)
+                ilike(studentsTable.firstName, defaulterPattern),
+                ilike(studentsTable.lastName, defaulterPattern),
+                ilike(parentsTable.fatherName, defaulterPattern),
+                ilike(parentsTable.primaryPhone, defaulterPattern),
+                ilike(invoicesTable.invoiceNo, defaulterPattern)
             )!
         );
     }
@@ -1079,23 +1077,28 @@ const getDefaulters = async (req: Request, res: Response) => {
         }
     }
 
+    const { page, limit, offset } = parsePaginationParams(q, { defaultLimit: 15, maxLimit: 100 });
     const minOverdueDays = q.minOverdueDays !== undefined ? Number(q.minOverdueDays) : 0;
-    const defaulters = Array.from(map.values())
+
+    const allFiltered = Array.from(map.values())
         .filter((d) => d.overdueDays >= minOverdueDays)
         .sort((a, b) => b.totalDue - a.totalDue);
 
     const summary = {
-        totalDefaulters: defaulters.length,
-        totalOverdueAmount: roundMoney(defaulters.reduce((sum, d) => sum + d.totalDue, 0)),
-        totalSuggestedFines: roundMoney(defaulters.reduce((sum, d) => sum + d.suggestedFine, 0))
+        totalDefaulters: allFiltered.length,
+        totalOverdueAmount: roundMoney(allFiltered.reduce((sum, d) => sum + d.totalDue, 0)),
+        totalSuggestedFines: roundMoney(allFiltered.reduce((sum, d) => sum + d.suggestedFine, 0))
     };
+
+    const pagedDefaulters = allFiltered.slice(offset, offset + limit);
 
     return res.status(200).json({
         success: true,
         status: 200,
         message: "Fetched fee defaulters successfully",
-        data: defaulters,
-        summary
+        data: pagedDefaulters,
+        summary,
+        pagination: buildPaginationMeta(allFiltered.length, page, limit)
     });
 };
 

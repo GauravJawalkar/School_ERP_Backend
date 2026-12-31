@@ -1,11 +1,16 @@
 import type { Request, Response } from "express";
 import { db } from "../db";
 import { admissionsTable, feeStructuresTable, parentsTable, rolesTable, studentEnrollmentTable, studentFeeAssignmentsTable, studentsTable, userRoleTable, usersTable, classesTable, academicYearsTable, instituteProfileTable } from "../models";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import bcrypt from 'bcrypt'
 import type { TokenUser } from "../interface";
 import { sendFirstTimeCredentialsEmail } from "../helpers/firstTimeLoginEmail";
 import { getLoggedInUserDetails } from "../services/auth.service";
+import {
+    buildPaginationMeta,
+    buildSafeIlikePattern,
+    parsePaginationParams
+} from "../helpers/pagination.helper";
 
 const createAddmission = async (req: Request, res: Response) => {
     try {
@@ -677,6 +682,11 @@ const getAllAddmissions = async (req: Request, res: Response) => {
         }
 
         const statusFilter = req.query.status as string;
+        const { page, limit, offset } = parsePaginationParams(req.query as Record<string, any>, {
+            defaultLimit: 15,
+            maxLimit: 100,
+            allowAll: true
+        });
 
         const conditions = [
             eq(admissionsTable.instituteId, targetInstituteId),
@@ -688,32 +698,59 @@ const getAllAddmissions = async (req: Request, res: Response) => {
             conditions.push(eq(admissionsTable.applicationStatus, statusFilter.toUpperCase() as any));
         }
 
-        const allAdmissions = await db
-            .select({
-                id: admissionsTable.id,
-                academicYearId: admissionsTable.academicYearId,
-                academicYearName: academicYearsTable.name,
-                admissionDate: admissionsTable.admissionDate,
-                instituteId: admissionsTable.instituteId,
-                schoolName: instituteProfileTable.schoolName,
-                userId: admissionsTable.userId,
-                name: admissionsTable.name,
-                board: admissionsTable.board,
-                parentPhoneNo: admissionsTable.parentPhoneNo,
-                applicationStatus: admissionsTable.applicationStatus,
-                classId: admissionsTable.classId,
-                className: classesTable.className,
-                createdAt: admissionsTable.createdAt,
-            })
-            .from(admissionsTable)
-            .leftJoin(classesTable, eq(admissionsTable.classId, classesTable.id))
-            .leftJoin(academicYearsTable, eq(admissionsTable.academicYearId, academicYearsTable.id))
-            .leftJoin(instituteProfileTable, eq(admissionsTable.instituteId, instituteProfileTable.id))
-            .where(and(...conditions));
+        const searchPattern = buildSafeIlikePattern(req.query.search);
+        if (searchPattern) {
+            conditions.push(
+                or(
+                    ilike(admissionsTable.name, searchPattern),
+                    ilike(admissionsTable.parentPhoneNo, searchPattern),
+                    ilike(admissionsTable.board, searchPattern),
+                    ilike(classesTable.className, searchPattern)
+                )!
+            );
+        }
+
+        const whereClause = and(...conditions);
+
+        const [[countRow], allAdmissions] = await Promise.all([
+            db
+                .select({ count: sql<number>`count(*)::int` })
+                .from(admissionsTable)
+                .leftJoin(classesTable, eq(admissionsTable.classId, classesTable.id))
+                .where(whereClause),
+            db
+                .select({
+                    id: admissionsTable.id,
+                    academicYearId: admissionsTable.academicYearId,
+                    academicYearName: academicYearsTable.name,
+                    admissionDate: admissionsTable.admissionDate,
+                    instituteId: admissionsTable.instituteId,
+                    schoolName: instituteProfileTable.schoolName,
+                    userId: admissionsTable.userId,
+                    name: admissionsTable.name,
+                    board: admissionsTable.board,
+                    parentPhoneNo: admissionsTable.parentPhoneNo,
+                    applicationStatus: admissionsTable.applicationStatus,
+                    classId: admissionsTable.classId,
+                    className: classesTable.className,
+                    createdAt: admissionsTable.createdAt,
+                })
+                .from(admissionsTable)
+                .leftJoin(classesTable, eq(admissionsTable.classId, classesTable.id))
+                .leftJoin(academicYearsTable, eq(admissionsTable.academicYearId, academicYearsTable.id))
+                .leftJoin(instituteProfileTable, eq(admissionsTable.instituteId, instituteProfileTable.id))
+                .where(whereClause)
+                .orderBy(desc(admissionsTable.createdAt), desc(admissionsTable.id))
+                .limit(limit)
+                .offset(offset)
+        ]);
+
+        const total = Number(countRow?.count || 0);
 
         return res.status(200).json({
             message: `Admissions retrieved successfully`,
             data: allAdmissions,
+            pagination: buildPaginationMeta(total, page, limit),
             status: 200
         });
 
