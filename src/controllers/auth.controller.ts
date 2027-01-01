@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { db } from "../db";
+import { db, isDatabaseConnectionError } from "../db";
 import { instituteProfileTable, permissionsTable, resetPasswordTable, rolePermissionTable, rolesTable, userRoleTable, usersTable, staffTable, studentsTable } from "../models";
 import { and, eq } from "drizzle-orm";
 import { uploadImageToCloudinary } from "../helpers/uploadToCloudinary";
@@ -379,6 +379,14 @@ const refreshToken = async (req: Request, res: Response) => {
         return res.status(200).json({ status: 200, message: "Access token refreshed successfully", accessToken: newAccessToken });
 
     } catch (error) {
+        if (isDatabaseConnectionError(error)) {
+            console.error("Database unavailable during refreshToken:", error);
+            return res.status(503).json({
+                status: 503,
+                code: "DB_UNAVAILABLE",
+                message: "Database temporarily unavailable. Please try again shortly."
+            });
+        }
         console.error("Error in refreshToken controller :", error);
         return res.status(500).json({ status: 500, message: "Internal Server Error Refreshing Access Token" });
     }

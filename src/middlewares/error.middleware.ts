@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { ZodError } from "zod";
 import { ApiError } from "../utils/ApiError";
+import { isDatabaseConnectionError } from "../db";
 
 export const errorHandler = (
     err: any,
@@ -66,11 +67,12 @@ export const errorHandler = (
 
     // 5. Common PostgreSQL / connection errors (Drizzle wraps pg error on .cause)
     const pgCode = err?.code || err?.cause?.code;
-    if (pgCode === "ECONNREFUSED" || pgCode === "ENOTFOUND" || pgCode === "ETIMEDOUT") {
+    if (isDatabaseConnectionError(err)) {
         return res.status(503).json({
             success: false,
             status: 503,
-            message: "Database service is temporarily unreachable. Please ensure PostgreSQL is running."
+            code: "DB_UNAVAILABLE",
+            message: "Database service is temporarily unreachable. Please ensure PostgreSQL is running and try again."
         });
     }
     if (pgCode === "23505") {

@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import jwt, { JsonWebTokenError, TokenExpiredError, type JwtPayload } from "jsonwebtoken";
 import type { TokenUser } from "../interface";
 import { generateAccessToken } from "../helpers/tokenGenerator";
+import { isDatabaseConnectionError } from "../db";
 import {
     getUserAccountStatus,
     rejectInactiveAccount
@@ -123,6 +124,15 @@ const authenticateUser = async (req: Request, res: Response, next: NextFunction)
                             status: 401
                         });
                     }
+                    if (isDatabaseConnectionError(refreshError)) {
+                        console.error("Transient DB error during token refresh:", (refreshError as Error)?.message);
+                        return res.status(503).json({
+                            success: false,
+                            code: "DB_UNAVAILABLE",
+                            message: "Database is temporarily unavailable. Please try again in a moment.",
+                            status: 503
+                        });
+                    }
                     console.error("Refresh token verification error:", refreshError);
                     return res.status(401).json({
                         message: "Authentication failed. Please login again.",
@@ -141,6 +151,15 @@ const authenticateUser = async (req: Request, res: Response, next: NextFunction)
             throw error;
         }
     } catch (error) {
+        if (isDatabaseConnectionError(error)) {
+            console.error("Transient DB error during authentication:", (error as Error)?.message);
+            return res.status(503).json({
+                success: false,
+                code: "DB_UNAVAILABLE",
+                message: "Database is temporarily unavailable. Please try again in a moment.",
+                status: 503
+            });
+        }
         console.error("Authentication Middleware Error:", error);
         return res.status(500).json({
             message: "Internal Server Error",

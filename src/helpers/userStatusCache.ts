@@ -1,6 +1,6 @@
 import type { Response } from "express";
 import { eq } from "drizzle-orm";
-import { db } from "../db";
+import { db, isDatabaseConnectionError } from "../db";
 import { usersTable } from "../models";
 
 export type UserAccountStatus = "ACTIVE" | "DEACTIVATED" | "REMOVED";
@@ -50,11 +50,23 @@ export async function getUserAccountStatus(
         }
     }
 
-    const [row] = await db
-        .select({ isActive: usersTable.isActive })
-        .from(usersTable)
-        .where(eq(usersTable.id, userId))
-        .limit(1);
+    let row: { isActive: boolean } | undefined;
+    try {
+        [row] = await db
+            .select({ isActive: usersTable.isActive })
+            .from(usersTable)
+            .where(eq(usersTable.id, userId))
+            .limit(1);
+    } catch (err) {
+        if (!isDatabaseConnectionError(err)) throw err;
+        // One brief retry lets pg-pool replace a dropped/stale idle TCP socket
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        [row] = await db
+            .select({ isActive: usersTable.isActive })
+            .from(usersTable)
+            .where(eq(usersTable.id, userId))
+            .limit(1);
+    }
 
     const status: UserAccountStatus = !row
         ? "REMOVED"
