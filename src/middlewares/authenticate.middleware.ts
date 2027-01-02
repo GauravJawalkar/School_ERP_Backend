@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import jwt, { JsonWebTokenError, TokenExpiredError, type JwtPayload } from "jsonwebtoken";
 import type { TokenUser } from "../interface";
 import { generateAccessToken } from "../helpers/tokenGenerator";
-import { isDatabaseConnectionError } from "../db";
+import { getDatabaseErrorSummary, isDatabaseConnectionError } from "../db";
 import {
     getUserAccountStatus,
     rejectInactiveAccount
@@ -125,7 +125,7 @@ const authenticateUser = async (req: Request, res: Response, next: NextFunction)
                         });
                     }
                     if (isDatabaseConnectionError(refreshError)) {
-                        console.error("Transient DB error during token refresh:", (refreshError as Error)?.message);
+                        console.error("Transient DB error during token refresh:", getDatabaseErrorSummary(refreshError));
                         return res.status(503).json({
                             success: false,
                             code: "DB_UNAVAILABLE",
@@ -152,7 +152,7 @@ const authenticateUser = async (req: Request, res: Response, next: NextFunction)
         }
     } catch (error) {
         if (isDatabaseConnectionError(error)) {
-            console.error("Transient DB error during authentication:", (error as Error)?.message);
+            console.error("Transient DB error during authentication:", getDatabaseErrorSummary(error));
             return res.status(503).json({
                 success: false,
                 code: "DB_UNAVAILABLE",

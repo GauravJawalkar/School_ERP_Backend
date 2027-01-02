@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { db, isDatabaseConnectionError } from "../db";
+import { db, getDatabaseErrorSummary, isDatabaseConnectionError } from "../db";
 import { instituteProfileTable, permissionsTable, resetPasswordTable, rolePermissionTable, rolesTable, userRoleTable, usersTable, staffTable, studentsTable } from "../models";
 import { and, eq } from "drizzle-orm";
 import { uploadImageToCloudinary } from "../helpers/uploadToCloudinary";
@@ -380,7 +380,7 @@ const refreshToken = async (req: Request, res: Response) => {
 
     } catch (error) {
         if (isDatabaseConnectionError(error)) {
-            console.error("Database unavailable during refreshToken:", error);
+            console.error("Database unavailable during refreshToken:", getDatabaseErrorSummary(error));
             return res.status(503).json({
                 status: 503,
                 code: "DB_UNAVAILABLE",
