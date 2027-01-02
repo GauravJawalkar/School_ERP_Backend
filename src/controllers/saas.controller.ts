@@ -954,28 +954,34 @@ export const resendAlert = async (req: Request, res: Response) => {
 // 13. Manually Issue a Statement/Invoice
 export const issueInvoice = async (req: Request, res: Response) => {
     try {
-        const { schoolSlug, amount, paymentMethod, dueDate, invoiceDate, invoiceId } = req.body;
+        const { instituteId, schoolSlug, amount, paymentMethod, dueDate, invoiceDate, invoiceId } = req.body;
 
-        if (!schoolSlug || amount === undefined) {
+        if ((!instituteId && !schoolSlug) || amount === undefined) {
             return res.status(400).json({
                 status: 400,
                 success: false,
-                message: "Missing required fields (schoolSlug, amount)"
+                message: "Missing required fields (instituteId or schoolSlug, amount)"
             });
         }
 
-        // Find institute by slug
+        // Find institute by primary key first, falling back to slug for backward compatibility
         const [institute] = await db
             .select()
             .from(instituteProfileTable)
-            .where(eq(instituteProfileTable.slug, schoolSlug))
+            .where(
+                instituteId
+                    ? eq(instituteProfileTable.id, Number(instituteId))
+                    : eq(instituteProfileTable.slug, schoolSlug)
+            )
             .limit(1);
 
         if (!institute) {
             return res.status(404).json({
                 status: 404,
                 success: false,
-                message: `School with subdomain lookup slug "${schoolSlug}" was not found.`
+                message: instituteId
+                    ? `School with ID "${instituteId}" was not found.`
+                    : `School with subdomain lookup slug "${schoolSlug}" was not found.`
             });
         }
 

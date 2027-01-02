@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { nonNegativeAmount, positiveInt, trimmedString, idParamSchema } from "./common.validator";
+import { nonNegativeAmount, positiveAmount, positiveInt, trimmedString, idParamSchema } from "./common.validator";
 
 const billingPeriodEnum = z.enum(["MONTHLY", "HALF_YEARLY", "ANNUALLY"], {
     message: "Billing period must be MONTHLY, HALF_YEARLY, or ANNUALLY"
@@ -96,11 +96,15 @@ export const issueInvoiceSchema = {
             schoolName: z.string().trim().max(200).optional(),
             schoolSlug: z.string().trim().max(200).optional(),
             instituteId: positiveInt.optional(),
-            amount: nonNegativeAmount,
+            amount: positiveAmount,
             paymentMethod: z.string().trim().max(60).optional(),
-            dueDate: z.string().trim().optional()
+            dueDate: z.string().trim().optional(),
+            invoiceDate: z.string().trim().optional(),
+            invoiceId: z.string().trim().max(120).optional()
         })
-        .passthrough()
+        .refine((d) => Boolean(d.instituteId || d.schoolSlug), {
+            message: "Please select a client school (instituteId or schoolSlug is required)."
+        })
 };
 
 export const instituteStatusParamSchema = {
